@@ -159,6 +159,7 @@ StartupSummary & {
     twinInvestors: TwinInvestorRow[] | null;
     curves: TwinCurves | null;          // as of the last research run (see /curves)
     verifiedRevenue: Record<string /* twin name */, TrustMrrProfile | null> | null; // null value = twin not on TrustMRR
+    revenueHistory: Record<string /* twin name */, TwinRevenueHistory> | null;     // [planned, branch revenue-forecast] see "Research step revenue_history"
   };
   deals: Deal[];
   matches: Match[];                       // with investorName
@@ -186,7 +187,7 @@ For anonymous actors, research fields are also `null` when withheld by B02; this
 
 These single-step calls block until done, and each one recomputes its step. For the UI and scripts, prefer `research/run`.
 
-**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"history"|"verified_revenue"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
+**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"history"|"verified_revenue"|"revenue_history"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
 
 **[live] `GET /jobs/:jobId`** → `Job` (`404` after a server restart: jobs live in memory, results don't)
 ```json
@@ -216,6 +217,24 @@ Job `status`: `queued | running | done | failed`. Step `status`: `queued | runni
 ```
 - `trust`: `verified` (payment-provider revenue) · `filed` (official filings) · `reported` (the company's own pages) · `estimated` (our approximation). Points read from the twins' own sites are `reported`. Twins listed on [TrustMRR](https://trustmrr.com) add one `verified` point per month (up to the last 12 months) with `revenue` in **USD cents** as their payment provider recorded it; `verifiedRevenue.provider` names that provider (`Stripe`, `Creem`, …). Show the provider and link `verifiedRevenue.url`. Website points have `revenue: null`.
 - **Research step `verified_revenue`** (between `history` and `curves`): looks each twin up on TrustMRR's public pages (no key) and keeps a profile only when it is the same company (same website or name). Stored as `research.verifiedRevenue`; event `verified_revenue_found { count, names }`.
+- **[planned, branch `revenue-forecast`] Research step `revenue_history`** (after `verified_revenue`): each twin's revenue **month by month from its start to its end (or today)**, every month labelled with how far it can be trusted. Stored as `research.revenueHistory`; event `revenue_history_ready { count, names }`. Sources, in order of trust:
+  - `verified`: monthly revenue from the twin's TrustMRR page, plus older months from archived copies of it (Keenable Time Machine);
+  - verified totals (`checkpoints`): all-time revenue on the live page and on each archived copy; a stretch of months must add up to the difference between two totals;
+  - `reported`: dated figures published on the web (MRR, ARR, a month's or a year's revenue), kept only when the quote is on the retrieved page, contains the number and names the twin;
+  - `estimated`: every other month, interpolated between known ones and scaled to the verified totals. `basis: "average_of_total"` marks a stretch where only the total is known: a flat average, not a real shape.
+```ts
+interface TwinRevenueHistory {
+  twin: string; status: Twin["status"]; currency: string /* "USD" from TrustMRR */; start: string | null; end: string | null; // YYYY-MM
+  months: { month: string; revenue: number /* minor units */; trust: "verified" | "reported" | "estimated";
+            basis: "payment_provider" | "reported_figure" | "interpolated" | "average_of_total"; source: string | null }[];
+  checkpoints: { through: string /* YYYY-MM */; cumulative: number; observedAt: string | null; source: string }[];
+  figures: { period: string /* YYYY-MM or YYYY */; kind: "mrr" | "arr" | "monthly_revenue" | "annual_revenue" | "total_to_date";
+             amount: number; currency: string; url: string; quote: string; used: boolean /* false: not placed on the series */ }[];
+  coverage: { verified: number; reported: number; estimated: number }; // months of each kind
+  notes: string[]; // e.g. "2023-06: sources disagree (100,000 vs 8,000 USD a month); shown as their median."
+}
+```
+  Show the trust of each month (e.g. solid line for verified, dashed for estimated) and the figures' quotes on hover. A twin with no figure at all has `months: []`.
 - `minPrice` is in minor units in the twin's own currency (not converted): `0` = only a free plan listed, `null` = no price found.
 - `endMonth` is mid-year of the twin's end year (so `endTrust: "estimated"`), and `null` for twins still alive. Twins with no captured history have no curve.
 
@@ -467,6 +486,7 @@ The UI should ignore event types it doesn't know.
 | [live] `research_step` | `{ jobId, step, status: "running" \| "done" \| "skipped" \| "failed", detail?, error? }` | startup | Progress |
 | [live] `research_done` | `{ jobId, status: "done" \| "failed", error }` | startup | Refetch `/startups/:id` |
 | [live] `history_progress` | `{ twin, done, total, snapshots?, skipped?, error? }` | startup | Progress per twin |
+| [planned] `revenue_history_ready` (branch `revenue-forecast`) | `{ count, names }` | startup | Twins' revenue curves ready |
 | [live] `backtest_step` / `backtest_done` | same as `research_step` / `research_done` | — | Backtest progress |
 | [live] `real_deals_ready` | `{ fund, deals: number }` | investor | Departure board updates |
 | [live] `real_deals_failed` | `{ fund, error }` (generic error) | investor | Keep previous board; offer retry |

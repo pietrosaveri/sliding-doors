@@ -131,6 +131,7 @@ export function createApp(deps: AppDeps) {
         twinInvestors: store.getResearch(startup.id, "twin_investors"),
         curves: store.getResearch(startup.id, "curves"),
         verifiedRevenue: store.getResearch(startup.id, "verified_revenue"),
+        revenueHistory: store.getResearch(startup.id, "revenue_history"),
       },
       deals: store.listDeals(startup.id).map((d) => dealmaker.summary(d)),
       matches: store.listMatchesForStartup(startup.id).map((m) => ({ ...m, investorName: store.getInvestor(m.investorId)?.name })),

@@ -5,16 +5,17 @@ import { isMarketCause } from "../domain/deal.js";
 import { SkipStep, type StepContext } from "../jobs.js";
 import type { Startup, Store } from "../store.js";
 import { buildCurves, type TwinCurves } from "./curves.js";
+import { RevenueHistorian, type TwinRevenueHistory } from "./revenue-history.js";
 import type { Llm } from "./llm.js";
 import { hasFallen, Scout, type Killer, type StartupBrief, type Twin, type TwinSnapshot, type WhyNowVerdict } from "./scout.js";
 
 /**
  * The research pipeline for one startup: twins → killers → why now → twins'
- * history → twins' verified revenue (TrustMRR) → growth curves → twins' investors. Every step saves its result in
+ * history → twins' verified revenue (TrustMRR) → twins' revenue history → growth curves → twins' investors. Every step saves its result in
  * the `research` table (kind = step name) as soon as it has it, so a run that
  * stops halfway keeps what it paid for.
  */
-export const RESEARCH_STEPS = ["twins", "killers", "why_now", "history", "verified_revenue", "curves", "twin_investors"] as const;
+export const RESEARCH_STEPS = ["twins", "killers", "why_now", "history", "verified_revenue", "revenue_history", "curves", "twin_investors"] as const;
 
 /** Twin name → its TrustMRR profile, or null when the twin isn't on TrustMRR. */
 export type TwinRevenue = Record<string, TrustMrrProfile | null>;
@@ -66,6 +67,13 @@ export class ResearchPipeline {
             name,
             async () => (cachedUnlessForced("verified_revenue"), this.verifiedRevenue(startup)),
             (r) => `${Object.values(r).filter(Boolean).length} of ${Object.keys(r).length} twins on TrustMRR`,
+          );
+          break;
+        case "revenue_history":
+          await ctx.step(
+            name,
+            async () => (cachedUnlessForced("revenue_history"), this.revenueHistory(startup)),
+            (r) => describeWithFailures(`${Object.values(r.histories).filter((h) => h.months.length).length} of ${Object.keys(r.histories).length} twins with a revenue history`, r.failed),
           );
           break;
         case "curves":
@@ -193,6 +201,25 @@ export class ResearchPipeline {
       if (profile && (known.includes(slug) || sameCompany(profile, twin))) return profile;
     }
     return null;
+  }
+
+  /**
+   * Each twin's revenue month by month from its start to its end (or today):
+   * verified months and totals from TrustMRR (live and archived pages), dated
+   * figures reported on the web, and labelled estimates in between (see
+   * revenue-history.ts). One twin failing doesn't lose the others.
+   */
+  async revenueHistory(startup: Startup): Promise<{ histories: Record<string, TwinRevenueHistory>; failed: string[] }> {
+    const twins = this.need<Twin[]>(startup, "twins");
+    const profiles = this.deps.store.getResearch<TwinRevenue>(startup.id, "verified_revenue") ?? {};
+    const killers = this.deps.store.getResearch<Killer[]>(startup.id, "killers") ?? [];
+    const historian = new RevenueHistorian(this.deps.keenable, this.deps.llm);
+    const { ok, failed } = await settle(twins, (t) => t.name, (t) => historian.forTwin(t, profiles[t.name] ?? null, killers));
+    const histories = Object.fromEntries(ok.map((h) => [h.twin, h]));
+    this.save(startup, "revenue_history", histories);
+    const drawn = ok.filter((h) => h.months.length);
+    this.deps.store.emit("revenue_history_ready", { count: drawn.length, names: drawn.map((h) => h.twin) }, { startupId: startup.id });
+    return { histories, failed };
   }
 
   /** Growth curves from the stored history and verified revenue (no API calls). */

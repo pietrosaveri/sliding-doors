@@ -98,6 +98,26 @@ Each twin's own website as Keenable's Time Machine captured it over the years: h
 
 **Quality depends on the startup chosen:** billboards are only as good as the twins' captured pricing pages (see [possible_startups.md](possible_startups.md)).
 
+### Twins' revenue history
+
+*On the `revenue-forecast` branch, not merged yet.* Each twin's revenue month by month, from its start to its end (or today). It builds on TrustMRR (`verified_revenue`) and fills the rest from archived pages and the web.
+
+| Kind of month | Where it comes from | Trust |
+|---|---|---|
+| Payment-provider months | The twin's TrustMRR page (last 12 months) and archived copies of it in Keenable Time Machine (older months) | `verified` |
+| Verified totals (`checkpoints`) | All-time revenue on the live page and on each archived copy; the months between two totals must add up to their difference | verified |
+| Reported figures | MRR, ARR, a month's or a year's revenue published on the web, found with Keenable and read by Claude | `reported` |
+| Everything else | Interpolated between known months, scaled to the verified totals; a stretch with only a total is a flat average (`basis: "average_of_total"`) | `estimated` |
+
+A reported figure is kept only if its quote is on the retrieved page, contains the number, and names the twin (so "AI Suite" can't lend its revenue to "AI SuitUp"). When two sources put the same month far apart, the notes say so.
+
+**What a real run gives (3 Dec 2026):**
+- **AI SuitUp** (on TrustMRR via Stripe): 14 verified months (two more from an archived copy) and 5 verified totals; all months add up to its $649k all-time revenue. Before November 2025 no dated figure exists on the web, so 2023–2025 is a flat average of the verified total.
+- **Photo AI** (not on TrustMRR): 11 reported figures trace its real path: $62k a month (Jul 2023), $161k (Sep 2024), $150k (Sep 2025), $68k (Nov 2026).
+- **HeadshotPro** (not on TrustMRR): 9 reported figures, with one disagreement flagged (mid-2023).
+
+Quality depends on how much the twins' founders published: build-in-public founders give real curves, small quiet ones only verified totals.
+
 ### Twins' investors
 
 Who funded each twin, read with Keenable SELECT from funding news; one row per twin and investor, with rounds, first seen and a source. Ranked by [Market intelligence](#market-intelligence).
