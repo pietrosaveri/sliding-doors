@@ -1,0 +1,163 @@
+/**
+ * Keenable REST client. Plain HTTP rather than the `keenable` SDK because we need
+ * parameters the SDK doesn't expose yet (`query_time`, `objective`) and Time Machine,
+ * which has no SDK binding. Without an API key, search and fetch use the keyless
+ * public endpoints; Time Machine needs a key. Monitors use the official SDK
+ * (see monitors.ts).
+ */
+const BASE_URL = "https://api.keenable.ai";
+const APP_TITLE = "arctic-express";
+
+export interface SearchResult {
+  title: string;
+  url: string;
+  description?: string;
+  snippet?: string;
+  published_at?: string | null;
+  acquired_at?: string | null;
+}
+
+export interface SearchParams {
+  query: string;
+  mode?: "pro" | "realtime";
+  maxResults?: number;
+  /** The web as it stood at this moment (ISO date or timestamp). Works on the keyless endpoint too. */
+  queryTime?: string;
+  publishedAfter?: string;
+  publishedBefore?: string;
+  site?: string;
+  objective?: string;
+  snippetMaxLength?: number;
+}
+
+export interface FetchedPage {
+  url: string;
+  content?: string;
+  title?: string;
+  error?: { status?: number; code?: string; message?: string };
+}
+
+export interface TimeMachineVersion {
+  acquired_at: string;
+  [key: string]: unknown;
+}
+
+export class KeenableError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = "KeenableError";
+  }
+
+  /** True when the organization lacks a feature (e.g. Time Machine early access) or a key is missing. */
+  get isUnavailable(): boolean {
+    return this.status === 401 || this.status === 403 || this.code === "time_machine_not_enabled";
+  }
+}
+
+export class KeenableClient {
+  constructor(
+    private readonly apiKey?: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  get hasKey(): boolean {
+    return Boolean(this.apiKey);
+  }
+
+  async search(params: SearchParams): Promise<SearchResult[]> {
+    const body = {
+      query: params.query,
+      mode: params.mode,
+      max_results: params.maxResults,
+      query_time: params.queryTime,
+      published_after: params.publishedAfter,
+      published_before: params.publishedBefore,
+      site: params.site,
+      objective: params.objective,
+      snippet_max_length: params.snippetMaxLength,
+    };
+    const path = this.apiKey ? "/v1/search" : "/v1/search/public";
+    const data = await this.post<{ results?: SearchResult[] }>(path, body);
+    return data.results ?? [];
+  }
+
+  async fetchPages(urls: string[]): Promise<FetchedPage[]> {
+    const path = this.apiKey ? "/v1/fetch" : "/v1/fetch/public";
+    const data = await this.post<{ results?: FetchedPage[] }>(path, { urls });
+    return data.results ?? [];
+  }
+
+  // --- Time Machine (Early Access, key required) ---
+
+  async timeMachineSearch(query: string, asOf: string, maxResults = 10): Promise<SearchResult[]> {
+    this.requireKey("Time Machine");
+    const data = await this.post<{ results?: SearchResult[] }>("/v1/time-machine/search", {
+      query,
+      as_of: rfc3339(asOf),
+      max_results: maxResults,
+    });
+    return data.results ?? [];
+  }
+
+  async timeMachineVersions(
+    url: string,
+    options: { from?: string; to?: string; collapse?: "hour" | "day" | "week" | "month" | "year" | "none" } = {},
+  ): Promise<TimeMachineVersion[]> {
+    this.requireKey("Time Machine");
+    const data = await this.post<{ versions?: TimeMachineVersion[]; items?: TimeMachineVersion[] }>(
+      "/v1/time-machine/versions",
+      { url, from: options.from, to: options.to, collapse: options.collapse ?? "month", limit: 1000 },
+    );
+    return data.versions ?? data.items ?? [];
+  }
+
+  async timeMachineFetch(urls: string[], asOf: string): Promise<FetchedPage[]> {
+    this.requireKey("Time Machine");
+    const data = await this.post<{ results?: FetchedPage[] }>("/v1/time-machine/fetch", { urls, as_of: rfc3339(asOf) });
+    return data.results ?? [];
+  }
+
+  private requireKey(feature: string): void {
+    if (!this.apiKey) throw new KeenableError(`${feature} needs a Keenable API key`, 401, "missing_api_key");
+  }
+
+  private post<T>(path: string, body: unknown, headers: Record<string, string> = {}): Promise<T> {
+    return this.request<T>("POST", path, body, headers);
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+    const res = await this.fetchImpl(BASE_URL + path, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Keenable-Title": APP_TITLE,
+        ...(this.apiKey ? { "X-API-Key": this.apiKey } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body, (_k, v) => (v === undefined ? undefined : v)),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let code: string | undefined;
+      let message = text.slice(0, 300);
+      try {
+        const err = JSON.parse(text) as { code?: string; error?: { code?: string; message?: string }; message?: string };
+        code = err.code ?? err.error?.code;
+        message = err.message ?? err.error?.message ?? message;
+      } catch {
+        // keep the raw text
+      }
+      throw new KeenableError(`Keenable ${method} ${path} failed (${res.status}): ${message}`, res.status, code);
+    }
+    return (text ? JSON.parse(text) : {}) as T;
+  }
+}
+
+/** Time Machine wants a full RFC 3339 timestamp; a bare date means midnight UTC. */
+export function rfc3339(asOf: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? `${asOf}T00:00:00Z` : asOf;
+}
