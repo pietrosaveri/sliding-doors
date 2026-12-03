@@ -195,14 +195,6 @@ a.tab {
   color: #f2c14e;
   outline-color: #3b4266;
 }
-.profile-demo {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
-  padding-top: 10px;
-  border-top: 1px solid var(--hairline);
-  width: 100%;
-}
 
 .founder-avatar {
   display: block;

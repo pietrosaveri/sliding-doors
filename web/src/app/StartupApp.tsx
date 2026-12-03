@@ -196,17 +196,6 @@ function ProfileActions({ founder }: { founder: boolean }) {
   const signOut = useSession((s) => s.signOut);
   const through = useDoors((s) => s.through);
   return <>
-    <div className="profile-demo">
-      <span className="muted">Demo tools</span>
-      <button className="chip" onClick={() => void call("/demo/reset", { body: {} }).then(() => useLive.setState((s) => ({ version: s.version + 1 })))}>
-        Reset deals and tickets
-      </button>
-      {founder && (
-        <button className="chip" onClick={() => void call("/demo/expire-tickets", { body: {} }).then(() => useLive.setState((s) => ({ version: s.version + 1 })))}>
-          Return unanswered tickets now
-        </button>
-      )}
-    </div>
     <button
       className="btn btn-soft btn-sm"
       onClick={() =>
