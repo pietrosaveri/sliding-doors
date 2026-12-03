@@ -5,8 +5,10 @@ import type { RiskAssessment } from "../../domain/deal.js";
 import { buildCurves, compareWithTwins } from "../../agents/curves.js";
 import { Launcher, type LaunchedTier, type LaunchPlan } from "../../agents/launcher.js";
 import type { Llm } from "../../agents/llm.js";
+import { project } from "../../agents/projection.js";
 import { brief, RESEARCH_STEPS, ResearchPipeline, type TwinRevenue } from "../../agents/research.js";
-import type { Twin, TwinSnapshot, WhyNowVerdict } from "../../agents/scout.js";
+import type { KillerSignal } from "../../agents/monitors.js";
+import type { Killer, Twin, TwinSnapshot, WhyNowVerdict } from "../../agents/scout.js";
 import { creemClient, type CreemMode } from "../../clients/creem.js";
 import type { KeenableClient } from "../../clients/keenable.js";
 import type { KeenableSelect } from "../../clients/keenable-select.js";
@@ -93,6 +95,17 @@ export function registerResearchRoutes(app: Hono, deps: ResearchRouteDeps): void
     return c.json(comparison);
   });
 
+  // Where the startup could go, against its twins' verified revenue (estimates, no API calls).
+  app.get("/api/startups/:id/projection", (c) => {
+    const startup = requireStartup(store, c.req.param("id"));
+    const curves = buildCurves(
+      requireResearch<Twin[]>(store, startup.id, "twins"),
+      store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {},
+      store.getResearch<TwinRevenue>(startup.id, "verified_revenue") ?? {},
+    );
+    return c.json(project(store.getTraction(startup.id), curves));
+  });
+
   // ---------- backtests (F6) ----------
 
   app.get("/api/backtests", (c) => c.json(new Backtester(store, keenable, noLlm, deps.riskOf).list()));
@@ -112,7 +125,13 @@ export function registerResearchRoutes(app: Hono, deps: ResearchRouteDeps): void
     const edited = LaunchPlanInput.optional().parse(await c.req.json().catch(() => undefined));
     const twins = store.getResearch<Twin[]>(startup.id, "twins") ?? [];
     const history = store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {};
-    const plan: LaunchPlan = edited ?? (await new Launcher(keenable, requireLlm(llm)).plan(brief(startup), twins, history));
+    const context = {
+      revenue: store.getResearch<TwinRevenue>(startup.id, "verified_revenue") ?? {},
+      killers: store.getResearch<Killer[]>(startup.id, "killers") ?? [],
+      whyNow: store.getResearch<WhyNowVerdict[]>(startup.id, "why_now") ?? [],
+      signals: store.getResearch<KillerSignal[]>(startup.id, "killer_signals") ?? [],
+    };
+    const plan: LaunchPlan = edited ?? (await new Launcher(keenable, requireLlm(llm)).plan(brief(startup), twins, history, "EUR", context));
     store.saveResearch(startup.id, "launch_plan", plan);
     return c.json(plan);
   });
@@ -145,6 +164,14 @@ const BacktestInput = z.object({
 
 const LaunchPlanInput = z.object({
   positioning: z.string(),
+  goToMarket: z
+    .object({
+      firstCustomer: z.string(),
+      channels: z.array(z.object({ channel: z.string(), why: z.string(), evidence: z.array(z.object({ url: z.string(), quote: z.string() })).default([]) })),
+      firstSteps: z.array(z.string()),
+      avoid: z.array(z.object({ twin: z.string(), lesson: z.string() })).default([]),
+    })
+    .optional(),
   tiers: z
     .array(
       z.object({

@@ -41,6 +41,11 @@ describe("thesis", () => {
     expect(check.reasons.map((r) => r.rule)).toEqual(["sector", "mrr", "churn"]);
   });
 
+  it("enters at a milestone of paying customers", () => {
+    expect(checkThesis({ minCustomers: 12 }, startup)).toMatchObject({ matches: true, reasons: [{ rule: "customers", ok: true, detail: "12 ≥ 12" }] });
+    expect(checkThesis({ minCustomers: 13 }, startup).matches).toBe(false);
+  });
+
   it("fails a growth rule when growth is unknown", () => {
     expect(checkThesis({ minGrowthPct: 10 }, startup).matches).toBe(false);
   });
@@ -59,9 +64,9 @@ describe("deals", () => {
   const investor = (n: number) => ({ id: `i${n}`, name: `Angel ${n}`, storeId: `sto_${n}` });
 
   it("sizes offers from annualised revenue, with higher share and cap for higher risk", () => {
-    const low = proposeTerms(10000, "low");
-    const high = proposeTerms(10000, "high");
-    expect(low.amount).toBe(60000);
+    const low = proposeTerms(1_000_000, "low");
+    const high = proposeTerms(1_000_000, "high");
+    expect(low.amount).toBe(6_000_000);
     expect(high.amount).toBeLessThan(low.amount);
     expect(high.sharePct).toBeGreaterThan(low.sharePct);
     expect(high.capMultiple).toBeGreaterThan(low.capMultiple);

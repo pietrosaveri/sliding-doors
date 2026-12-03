@@ -241,7 +241,7 @@ export function createApp(deps: AppDeps) {
     const { risk } = z.object({ risk: z.enum(["low", "medium", "high"]).optional() }).parse(await c.req.json().catch(() => ({})));
     const assessment = assessRisk(store.getResearch<WhyNowVerdict[]>(startup.id, "why_now"), survivorsOf(store.getResearch<Twin[]>(startup.id, "twins")));
     const level: RiskLevel = risk ?? assessment.level;
-    const terms = proposeTerms(traction.mrr, level);
+    const terms = proposeTerms(traction.mrr, level, traction);
     return c.json({ risk: level, assessment, terms, repayment: repaymentState(terms, 0) });
   });
 
@@ -372,12 +372,28 @@ const ThesisInput: z.ZodType<Thesis> = z.object({
   minGrowthPct: z.number().optional(),
   maxChurnPct: z.number().optional(),
   minActiveSubscriptions: z.number().int().nonnegative().optional(),
+  minCustomers: z.number().int().nonnegative().optional(),
 });
 
 const InvestorInput = z.object({ name: z.string().min(1), thesis: ThesisInput, creemStoreId: z.string().optional() });
 
 const DealInput = z.object({
-  terms: z.object({ amount: z.number().int().positive(), sharePct: z.number().positive().max(50), capMultiple: z.number().min(1).max(3) }),
+  terms: z.object({
+    amount: z.number().int().positive(),
+    sharePct: z.number().positive().max(50),
+    capMultiple: z.number().min(1).max(3),
+    tranches: z
+      .array(
+        z.object({
+          milestone: z.object({ kind: z.enum(["customers", "mrr"]), value: z.number().int().positive(), label: z.string().min(1) }),
+          amount: z.number().int().positive(),
+          unlockedAt: z.number().int().nullable().default(null),
+        }),
+      )
+      .min(1)
+      .max(6)
+      .optional(),
+  }),
   participants: z.array(z.object({ investorId: z.string(), weight: z.number().positive().max(1) })).min(1).max(9),
   platform: z.object({ storeId: z.string(), sharePct: z.number().min(1).max(5) }).optional(),
   requireMatch: z.boolean().default(true),

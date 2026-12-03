@@ -37,6 +37,7 @@ export class Watcher {
       this.store.emit("traction_updated", traction, { startupId: startup.id });
       if (traction.currency === "EUR") this.awardTickets(startup.id, traction.mrr);
       this.matchmaker.evaluate(startup, traction);
+      this.dealmaker.unlockTranches(startup, traction);
     });
     return traction;
   }

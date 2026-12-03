@@ -344,6 +344,10 @@ export class Store {
     return this.db.prepare("INSERT OR IGNORE INTO capital_receipts (deal_id, investor_id, confirmed_at) VALUES (?, ?, ?)").run(dealId, investorId, at).changes > 0;
   }
 
+  setDealTerms(dealId: string, terms: DealTerms): void {
+    this.db.prepare("UPDATE deals SET terms = ? WHERE id = ?").run(JSON.stringify(terms), dealId);
+  }
+
   setDealStatus(dealId: string, status: DealStatus): void {
     this.db.prepare("UPDATE deals SET status = ? WHERE id = ?").run(status, dealId);
   }

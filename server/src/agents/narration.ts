@@ -62,12 +62,19 @@ export function narrate(event: AppEvent, store: Store): Narration | null {
       const who = investors === 1 ? "One investor" : investors > 1 ? `${investors} investors` : "The syndicate";
       const share = terms.sharePct != null ? `, ${terms.sharePct} percent of revenue` : "";
       const cap = terms.capMultiple != null ? `, capped at ${terms.capMultiple} times` : "";
-      return { say: `Deal is live. ${who}${share}${cap}. Their money is pledged, paid to the startup directly.`, scene: [{ type: "follow_train", seconds: 3 }] };
+      const tranches = Array.isArray((terms as { tranches?: unknown[] }).tranches) ? (terms as { tranches: unknown[] }).tranches.length : 0;
+      const shape = tranches ? ` A milestone cheque in ${tranches} tranches.` : "";
+      return { say: `Deal is live. ${who}${share}${cap}.${shape} Their money is pledged, paid to the startup directly.`, scene: [{ type: "follow_train", seconds: 3 }] };
     }
     case "split_payout": {
       const payouts = Array.isArray(p.payouts) ? (p.payouts as { investorId?: string | null }[]).filter((x) => x.investorId).length : 0;
       if (payouts === 0) return null;
       return { say: `That sale paid out to ${payouts === 1 ? "one station" : `${payouts} stations`}. Estimated.`, scene: [] };
+    }
+    case "tranche_unlocked": {
+      const m = (p.milestone ?? {}) as { label?: string };
+      const amount = typeof p.amount === "number" ? ` ${Math.round(p.amount / 100).toLocaleString("en-US")} euros unlock.` : "";
+      return { say: `Milestone reached${m.label ? `: ${m.label}` : ""}.${amount}`, scene: [{ type: "follow_train", seconds: 3 }] };
     }
     case "deal_repaid":
       return { say: "By our estimate the investors hit their cap. That branch decouples.", scene: [] };

@@ -1,8 +1,9 @@
 /**
  * Prepares a startup for the demo from its brief, through the running API:
  * finds or creates the startup, runs the research pipeline (twins → killers →
- * why now → history → verified revenue → curves → twins' investors) as a background job, plans and
- * launches its prices on CREEM, and starts the killer monitors.
+ * why now → history → verified revenue → curves → twins' investors) as a background job, starts the
+ * killer monitors, then has the Launcher plan how to sell and what to charge, and
+ * launches those prices on CREEM.
  *
  * Safe to run again: the startup is found by name, research steps already done
  * are skipped (history resumes twin by twin), and a launched store is kept.
@@ -11,7 +12,7 @@
  *   npm run prep -- --brief briefs/studiolo.json [--force] [--steps twins,killers] [--no-launch] [--no-watch] [--api http://localhost:8787]
  *
  * A brief is JSON: { name, oneLiner, sector, country, launchPlan? }. Without a
- * launchPlan, Claude proposes the tiers from the twins and competitors.
+ * launchPlan, Claude proposes the go-to-market and the tiers from the research.
  */
 import { readFileSync } from "node:fs";
 
@@ -94,27 +95,33 @@ for (;;) {
   await new Promise((r) => setTimeout(r, 3000));
 }
 
-// 3. Prices on CREEM, unless already launched.
 const detail = await must<{ research: Record<string, any> }>("GET", `/api/startups/${startup.id}`);
-if (flag("no-launch")) console.log("Launch skipped (--no-launch)");
-else if (detail.research.launched?.length) console.log(`Already launched: ${detail.research.launched.map((t: { name: string }) => t.name).join(", ")}`);
-else {
-  if (brief.launchPlan) await must("POST", `/api/startups/${startup.id}/launch/plan`, brief.launchPlan);
-  else if (!detail.research.launchPlan) {
-    console.log("Planning prices with Claude…");
-    await must("POST", `/api/startups/${startup.id}/launch/plan`);
-  }
-  const tiers = await must<{ name: string; price: number; checkoutUrl: string }[]>("POST", `/api/startups/${startup.id}/launch`);
-  for (const t of tiers) console.log(`  launched ${t.name} (${(t.price / 100).toFixed(2)}): ${t.checkoutUrl}`);
-}
 
-// 4. Killer monitors: they only see news published after they exist, so start them early.
+// 3. Killer monitors: they only see news published after they exist, so start them early (before the launch plan).
 if (flag("no-watch")) console.log("Monitors skipped (--no-watch)");
 else if (!detail.research.whyNow?.length) console.log("No why-now verdicts: no monitors to start");
 else {
   const watch = await call<{ monitorId: string }[] | { error: string }>("POST", `/api/startups/${startup.id}/watch`);
   if (watch.status >= 400) console.warn(`! Monitors not started: ${JSON.stringify(watch.json)}`);
   else console.log(`Watching ${(watch.json as { monitorId: string }[]).length} killers with Keenable Monitors`);
+}
+
+// 4. How to sell and what to charge (the Launcher reads the research and any monitor news), then the prices on CREEM.
+if (flag("no-launch")) console.log("Launch skipped (--no-launch)");
+else if (detail.research.launched?.length) console.log(`Already launched: ${detail.research.launched.map((t: { name: string }) => t.name).join(", ")}`);
+else {
+  if (brief.launchPlan) await must("POST", `/api/startups/${startup.id}/launch/plan`, brief.launchPlan);
+  else if (!detail.research.launchPlan) {
+    console.log("Planning how to sell and what to charge with Claude…");
+    await must("POST", `/api/startups/${startup.id}/launch/plan`);
+  }
+  const gtm = (await must<{ research: Record<string, any> }>("GET", `/api/startups/${startup.id}`)).research.launchPlan?.goToMarket;
+  if (gtm) {
+    console.log(`  first customer: ${gtm.firstCustomer}`);
+    for (const c of gtm.channels) console.log(`  channel: ${c.channel}`);
+  }
+  const tiers = await must<{ name: string; price: number; checkoutUrl: string }[]>("POST", `/api/startups/${startup.id}/launch`);
+  for (const t of tiers) console.log(`  launched ${t.name} (${(t.price / 100).toFixed(2)}): ${t.checkoutUrl}`);
 }
 
 const final = (await must<{ research: Record<string, any> }>("GET", `/api/startups/${startup.id}`)).research;

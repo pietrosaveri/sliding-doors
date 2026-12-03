@@ -225,6 +225,28 @@ describe("Research pipeline", () => {
   });
 });
 
+describe("Twins include startups verified on TrustMRR", () => {
+  it("keeps up to three twins sourced from TrustMRR next to the fallen and the survivors, and searches TrustMRR with the short queries", async () => {
+    const news = { title: "t", url: "https://news.example/a", snippet: "these companies tried it" };
+    const listed = { title: "v", url: "https://trustmrr.com/startup/v1", snippet: "verified headshot startup" };
+    const twin = (name: string, status: string, r = news) => ({ name, url: null, status, startYear: null, endYear: null, similarity: "x", evidence: [{ url: r.url, quote: r.snippet }] });
+    const llm = new ScriptedLlm([
+      { queries: ["a", "b", "c"], verifiedQueries: ["AI headshots for teams"] },
+      {
+        twins: [
+          ...["D1", "D2", "D3", "D4"].map((n) => twin(n, "dead")),
+          twin("A1", "alive"),
+          ...["V1", "V2", "V3", "V4"].map((n) => twin(n, "alive", listed)),
+        ],
+      },
+    ]);
+    const routes = keenableRoutes({ "/v1/search": (b) => ({ results: b.site === "trustmrr.com" ? [listed] : [news] }) });
+    const twins = await new Scout(new KeenableClient("key", routes.impl), llm).findTwins(brief, { maxTwins: 5 });
+    expect(twins.map((t) => t.name)).toEqual(["D1", "D2", "D3", "A1", "V4", "V1", "V2", "V3"]);
+    expect(routes.calls.filter((c) => c.body.site === "trustmrr.com").map((c) => c.body.query)).toEqual(["AI headshots for teams"]);
+  });
+});
+
 describe("Twins include survivors", () => {
   it("keeps up to three operating twins even when the fallen fill the list", async () => {
     const result = { title: "t", url: "https://news.example/a", snippet: "these companies tried it" };

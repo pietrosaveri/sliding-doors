@@ -1,9 +1,10 @@
 /**
  * Rehearses the whole demo (B10) against the running server, on the real APIs:
- * live test sale → refreshed traction → an investor's threshold crossed → paid
+ * how to sell and the projection → live test sale → refreshed traction → an
+ * investor's milestone (paying companies) crossed → paid
  * intro (ticket v2: monthly allowance first, then credits) → acceptance, and a
- * decline (the fare stays spent) → offer from the research →
- * syndicate split on CREEM → capital confirmed by the founder → next sale →
+ * decline (the fare stays spent) → offer from the research
+ * (a milestone cheque) → tranche unlocked → syndicate split on CREEM → capital confirmed by the founder → next sale →
  * estimated payouts → split removed at the cap. It also checks what an investor
  * sees on the event stream (anonymity, then the name after the match) and asks
  * the voice Conductor a question.
@@ -16,7 +17,7 @@
  *   npm run rehearse -- [--startup "Studiolo"] [--api http://localhost:8787] [--keep] [--arm-only]
  *
  * At the end it resets the deals and re-arms the stage moment: test sales are
- * permanent, so the last investor's threshold is moved just above today's MRR,
+ * permanent, so the last investor's milestone moves one paying company above today's,
  * and the next demo sale crosses it live.
  * --keep leaves the rehearsal's matches and repaid deal in place.
  * --arm-only only resets and re-arms (no sales): run it right before going on stage.
@@ -104,13 +105,14 @@ const by = (name: string) => investors.find((i) => i.name === name) ?? (() => { 
 const [lead, declined, late] = [by("Navigli Angels"), by("Alpine AI Fund"), by("Brera Seed")];
 const inv = (i: Json) => `investor:${i.id}`;
 
-/** Resets deals and matches, then puts the last investor's threshold just above today's MRR. */
+/** Resets deals and matches, then puts the last investor's milestone one paying company above today's count. */
 async function arm(): Promise<void> {
   await must(founder, "POST", `/api/startups/${S}/reset-deals`);
-  const mrr = (await must(founder, "GET", `/api/startups/${S}`)).traction?.mrr ?? 0;
-  const res = await must(inv(late), "PATCH", `/api/investors/${late.id}/thesis`, { ...late.thesis, minMrr: mrr + 1 });
+  const customers = (await must(founder, "GET", `/api/startups/${S}`)).traction?.customers ?? 0;
+  const { minMrr: _mrr, ...thesis } = late.thesis;
+  const res = await must(inv(late), "PATCH", `/api/investors/${late.id}/thesis`, { ...thesis, minCustomers: customers + 1 });
   const status = res.matches.find((m: Json) => m.startupId === S)?.status;
-  console.log(`Armed: ${late.name} alerts above ${euros(mrr)} MRR (now "${status}"); the next demo sale crosses it live.`);
+  console.log(`Armed: ${late.name} enters at ${customers + 1} paying companies (today ${customers}, now "${status}"); the next demo sale crosses it live.`);
 }
 
 if (args.includes("--arm-only")) {
@@ -124,6 +126,14 @@ const before = await must(founder, "GET", `/api/startups/${S}`);
 ok("research is cached", (before.research.twins?.length ?? 0) > 0 && (before.research.whyNow?.length ?? 0) > 0, `${before.research.twins?.length} twins, ${before.research.whyNow?.length} verdicts`);
 ok("store is launched on CREEM", (before.research.launched?.length ?? 0) > 0, before.research.launched?.map((t: Json) => `${t.name} ${euros(t.price)}`).join(", "));
 console.log(`  MRR ${euros(before.traction?.mrr ?? 0)} from ${before.traction?.customers ?? 0} customers`);
+const gtm = before.research.launchPlan?.goToMarket;
+ok("the Launcher says how to sell", !!gtm?.firstCustomer && gtm.channels?.length > 0, gtm ? `${gtm.channels.map((c: Json) => c.channel).join("; ")}` : "no goToMarket");
+const projection = await must(founder, "GET", `/api/startups/${S}/projection`);
+ok(
+  "projection against the twins",
+  projection.scenarios.length > 0,
+  `month ${projection.ourMonth}, ${projection.following ? `following ${projection.following.twin} (×${projection.following.ratio})` : "no twin at our age"}, ${projection.scenarios.map((x: Json) => `${x.twin} ${x.monthlyGrowthPct}%/mo`).join(", ")}`,
+);
 
 // ---------- 1. a live sale pushes an investor over their threshold ----------
 console.log("\n1. Live sale");
@@ -162,14 +172,21 @@ ok("ticket boarded with intro + accept stamps", tickets[0]?.status === "boarded"
 console.log("\n3. Deal");
 const offer = await must(founder, "POST", `/api/startups/${S}/offer`);
 console.log(`  offer from the research: risk ${offer.risk}, ${euros(offer.terms.amount)} for ${offer.terms.sharePct}% of revenue up to ${offer.terms.capMultiple}×`);
-// The rehearsal uses a small amount so one sale reaches the cap and the split removal can be seen.
-const terms = { ...offer.terms, amount: 400 };
+for (const t of offer.terms.tranches ?? []) console.log(`    ${euros(t.amount)} at ${t.milestone.label}${t.unlockedAt ? " (reached)" : ""}`);
+ok("an early-stage startup gets a milestone cheque", (offer.terms.tranches?.length ?? 0) > 0);
+// The rehearsal shrinks the tranches (first one €4) so one sale reaches the cap and the split removal can be seen.
+const scale = offer.terms.tranches?.length ? 400 / offer.terms.tranches[0].amount : 1;
+const terms = offer.terms.tranches?.length
+  ? { ...offer.terms, tranches: offer.terms.tranches.map((t: Json) => ({ ...t, amount: Math.max(1, Math.round(t.amount * scale)) })) }
+  : { ...offer.terms, amount: 400 };
 const deal = await must(founder, "POST", `/api/startups/${S}/deals`, {
   terms,
   participants: [{ investorId: lead.id, weight: 0.5 }, { investorId: late.id, weight: 0.5 }],
   requireMatch: true,
 });
 ok("real CREEM split created", !!deal.splitId, `${deal.splitId}, shares ${deal.recipients.map((r: Json) => r.sharePct + "%").join(" + ")}`);
+const unlocked = await until("tranche_unlocked on the investor's stream", async () => stream.seen.find((e) => e.type === "tranche_unlocked"), 10).catch(() => null);
+ok("milestones already reached unlock their tranche", !!unlocked, unlocked ? `${unlocked.payload.milestone.label}: ${euros(unlocked.payload.amount)} of ${euros(unlocked.payload.committed)}` : "no event");
 ok("capital is pledged, not received", deal.recipients.every((r: Json) => r.capital === "pledged") && deal.estimated === true);
 const confirmed = await must(founder, "POST", `/api/startups/${S}/deals/${deal.id}/capital`, { investorId: lead.id });
 ok("founder confirms one investor's capital", confirmed.recipients.find((r: Json) => r.investorId === lead.id).capital === "confirmed");
@@ -195,7 +212,7 @@ ok("investor's stream gets their own payout only", !!payout?.payload.payouts && 
 // ---------- 5. narration and the Conductor ----------
 console.log("\n5. Voice");
 const events: Json[] = await must(founder, "GET", "/api/events");
-const last = events.filter((e) => ["sale", "threshold_crossed", "matched", "deal_opened", "split_payout", "deal_repaid", "capital_confirmed"].includes(e.type)).slice(-3);
+const last = events.filter((e) => ["sale", "threshold_crossed", "matched", "deal_opened", "tranche_unlocked", "split_payout", "deal_repaid", "capital_confirmed"].includes(e.type)).slice(-3);
 for (const e of last) {
   const line = await call(founder, "POST", "/api/voice/narrate", { eventId: e.id });
   console.log(`  ${e.type}: ${line.status === 204 ? "(no line)" : `"${line.json.say}"`}`);

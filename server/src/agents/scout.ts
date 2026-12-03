@@ -125,7 +125,14 @@ export class Scout {
 
   async findTwins(brief: StartupBrief, opts: AsOf & { maxTwins?: number } = {}): Promise<Twin[]> {
     const plan = await this.llm.json(
-      z.object({ queries: z.array(z.string()).min(3).max(6) }),
+      z.object({
+        queries: z.array(z.string()).min(3).max(6),
+        verifiedQueries: z
+          .array(z.string())
+          .max(2)
+          .default([])
+          .describe("1–2 short product-category phrases (3–6 words), e.g. 'AI headshots for teams', to find similar startups on a directory"),
+      }),
       {
         system:
           "You plan web searches to find startups that tried the same idea, or the same way of making money in the same market, years before. We care most about the ones that died, pivoted or were sold cheaply, because their stories teach the most. Write short, specific queries: shutdowns, bankruptcies, 'discontinued', post-mortems, layoffs, and the well-known players of the adjacent category (for example the business model one level up). Add one query for the companies still operating successfully with the same approach." +
@@ -136,10 +143,12 @@ export class Scout {
     );
     // Today's runs also look on TrustMRR, where startups show revenue read from their payment provider.
     // Its pages are recent, so a replay pinned to a past date leaves it out.
-    const verified: SearchParams[] = opts.asOf ? [] : [{ query: brief.oneLiner, site: "trustmrr.com", mode: "pro", maxResults: 8 }];
+    const directory: SearchParams[] = opts.asOf
+      ? []
+      : (plan.verifiedQueries?.length ? plan.verifiedQueries : [brief.oneLiner]).map((query) => ({ query, site: "trustmrr.com", mode: "pro" as const, maxResults: 10 }));
     const results = await this.searchAll([
       ...plan.queries.map((query) => ({ query, mode: "pro" as const, maxResults: 8, ...pastOnly(opts.asOf) })),
-      ...verified,
+      ...directory,
     ]);
 
     const extracted = await this.llm.json(
@@ -158,7 +167,7 @@ export class Scout {
       }),
       {
         system:
-          "From the search results only, list companies that tried an idea close to the startup's (same problem, or same business model in the same market). Put companies that died, pivoted or were sold first. Then include up to three that are still operating with the same approach, when the results show them: they show what works. Results from trustmrr.com are startups whose revenue is verified by their payment provider: when one sells the same thing, include it (its url is its own website when the result names it). Exclude the startup itself, big incumbents, and anything not supported by the results. Every claim needs evidence copied from the results." +
+          "From the search results only, list companies that tried an idea close to the startup's (same problem, or same business model in the same market). Put companies that died, pivoted or were sold first. Then include up to three that are still operating with the same approach, when the results show them: they show what works. Results from trustmrr.com are startups whose revenue is verified by their payment provider: include up to three that sell the closest thing (status alive unless the result says otherwise; evidence from their trustmrr.com page; url is their own website when the result names it, else null). Exclude the startup itself, big incumbents, and anything not supported by the results. Every claim needs evidence copied from the results." +
           asOfRule(opts.asOf),
         user: `${briefText(brief)}\n\nSearch results:\n${formatResults(results)}`,
       },
@@ -167,9 +176,13 @@ export class Scout {
     const docs = toDocs(results);
     const grounded = extracted.twins.map((t) => ({ ...t, evidence: groundEvidence(t.evidence, docs) })).filter((t) => t.evidence.length > 0);
     // Up to three survivors keep their place: they are the green signals next to the fallen.
+    // Up to three twins sourced from TrustMRR keep theirs too: their revenue is verified.
     const max = opts.maxTwins ?? 8;
-    const alive = grounded.filter((t) => t.status === "alive").slice(0, 3);
-    return [...grounded.filter((t) => t.status !== "alive").slice(0, max - alive.length), ...alive];
+    const onTrustMrr = (t: (typeof grounded)[number]) => t.evidence.some((e) => /(^|\/\/|\.)trustmrr\.com\//.test(e.url));
+    const verified = opts.asOf ? [] : grounded.filter(onTrustMrr).slice(0, 3);
+    const rest = grounded.filter((t) => !verified.includes(t));
+    const alive = rest.filter((t) => t.status === "alive").slice(0, 3);
+    return [...rest.filter((t) => t.status !== "alive").slice(0, Math.max(0, max - alive.length)), ...alive, ...verified];
   }
 
   async findKillers(twin: Twin, brief: StartupBrief, opts: AsOf = {}): Promise<Killer[]> {

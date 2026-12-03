@@ -85,7 +85,7 @@ export function actorMiddleware(store: Store, required: boolean, jobs?: { get(id
       if (resource[1] === "startups" && !["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
         requireFounder(c, id);
       }
-      if (resource[1] === "startups" && ["GET", "HEAD"].includes(c.req.method) && /\/(?:curves|compare|watch|twin-investors)$/.test(path) && !canSeeStartup(store, actor, id)) {
+      if (resource[1] === "startups" && ["GET", "HEAD"].includes(c.req.method) && /\/(?:curves|compare|projection|watch|twin-investors)$/.test(path) && !canSeeStartup(store, actor, id)) {
         throw new ActorError(403, "This startup's research is private until a match");
       }
       // Fund market intelligence is public to either role; wallets, tickets,
@@ -151,6 +151,12 @@ export function eventFor(store: Store, actor: Actor | null, event: AppEvent): Ap
   }
   if (ownsStartup) return event;
   if (["credits_granted", "plan_changed", "tickets_earned"].includes(event.type)) return null;
+  if (actor?.role === "investor" && event.type === "tranche_unlocked") {
+    // Like deal_opened: only the deal's own investors see its tranches.
+    const dealId = (event.payload as { dealId?: string }).dealId;
+    const deal = store.listDeals(event.startupId).find((d) => d.id === dealId);
+    return deal?.recipients.some((r) => r.investorId === actor.id) ? event : null;
+  }
   if (!canSeeStartup(store, actor, event.startupId)) return { ...event, payload: anonymousPayload(event) };
 
   if (actor.role === "investor" && ["deal_opened", "split_payout"].includes(event.type)) {
