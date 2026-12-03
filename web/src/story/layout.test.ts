@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import sample from "../dev/sample-story.json";
 import type { TwinCurve } from "./data";
 import { CURVE_ANGLE, pieceEnd, S_ADVANCE, S_SHIFT, type Pose } from "./kit";
+import { placeLabel, type LabelBox } from "./scene/label-layout";
+import { CHAPTER_START, frameAt } from "./timeline";
 import { buildNetwork, momentum, poseAtY, Y_PER_MONTH } from "./layout";
 
 const curves = sample.curves as unknown as TwinCurve[];
@@ -92,9 +94,47 @@ describe("network", () => {
     expect(min).toBeGreaterThan(0.9);
   });
 
+  it("centres the departure and frames one-sided traffic during the scroll", () => {
+    const layout = buildNetwork({ curves: curves.map(c => ({ ...c, status: "alive", endMonth: null })), ourMonth: 2, closestTwin: null, growthPct: null, whyNow: [] });
+    for (const viewport of [{ width: 1460, height: 737 }, { width: 390, height: 780 }]) {
+      const hero = frameAt(0, layout, viewport);
+      expect(hero.camera.x).toBe(0);
+      const lowerEdge = hero.camera.y - 0.5 * hero.camera.width * viewport.height / viewport.width;
+      const rails = layout.pieces.filter(p => p.owner === "trunk" && p.y0 <= lowerEdge && p.y1 >= lowerEdge);
+      expect(rails.some(p => p.kind === "track_straight" && p.pose.x === hero.camera.x)).toBe(true);
+      const bottom = 0.5 + (hero.camera.y - (layout.startY - 0.85)) * viewport.width / (hero.camera.width * viewport.height);
+      expect(bottom).toBeCloseTo(0.94);
+      for (let s = CHAPTER_START.idea; s < CHAPTER_START.us; s += 0.08) {
+        const f = frameAt(s, layout, viewport);
+        for (const lane of layout.lanes.filter(l => l.kind === "twin" && f.twinVisible(l.id))) {
+          const nose = f.twinY(lane.id, lane.endMonth);
+          expect(f.revealY(lane.id) - nose).toBeGreaterThanOrEqual(2);
+          const x = poseAtY(lane.path, nose).x;
+          expect(Math.abs(x - f.camera.x) + 0.5).toBeLessThan(f.camera.width / 2);
+        }
+      }
+    }
+  });
+
+  it("puts similar revenue growth closer even when startup currencies differ", () => {
+    const paths = [[100, 120, 150], [100, 300, 900]].map((values, i) => ({
+      ...curves[0]!, twin: i ? "A divergent" : "Z similar", status: "alive" as const, endMonth: null,
+      points: values.map((revenue, month) => ({ ...curves[0]!.points[0]!, month, revenue, revenueCurrency: "USD" })),
+    }));
+    const layout = buildNetwork({ curves: paths, ourMonth: 3, closestTwin: null, growthPct: null, whyNow: [],
+      receipts: { currency: "EUR", byMonth: { 0: 200, 1: 240, 2: 300 } } });
+    const laneX = (name: string) => poseAtY(layout.lanes.find(l => l.label === name)!.path, 0).x;
+    expect(laneX("Z similar")).toBeLessThan(laneX("A divergent"));
+  });
+
   it("our line splits into two futures at our age", () => {
     const lose = net.lanes.find((l) => l.kind === "future_lose")!;
     const win = net.lanes.find((l) => l.kind === "future_win")!;
+    for (const branch of [lose, win]) {
+      const neighbours = net.lanes.filter((l) => l.kind === "twin" && l.side === branch.side)
+        .sort((a, b) => Math.abs(poseAtY(a.path, 0).x) - Math.abs(poseAtY(b.path, 0).x));
+      expect(neighbours[0]?.label).toBe(branch.curve?.twin);
+    }
     expect(lose.label).toBe("Like EpiNote");
     expect(poseAtY(lose.path, 2 * Y_PER_MONTH + 8).x).toBeLessThan(0);
     expect(poseAtY(win.path, 2 * Y_PER_MONTH + 8).x).toBeGreaterThan(0);
@@ -106,4 +146,16 @@ describe("network", () => {
     expect(momentum(epi, 57)).toBeLessThan(-0.33);
     expect(momentum(neuro, 40)).toBeGreaterThan(0.33);
   });
+});
+
+it("keeps six nearby pills inside the viewport with a gap between their hit areas", () => {
+  const placed: LabelBox[] = [];
+  for (let i = 0; i < 6; i++) {
+    const label = placeLabel({ x: 350 - i * 10, y: 290, width: 130 + i * 4, height: 32 }, placed, 390, 310);
+    expect(label).not.toBeNull();
+    for (const box of placed) {
+      expect(Math.abs(box.x - label!.x) > (box.width + label!.width) / 2 || Math.abs(box.y - label!.y) > 32).toBe(true);
+    }
+    placed.push(label!);
+  }
 });

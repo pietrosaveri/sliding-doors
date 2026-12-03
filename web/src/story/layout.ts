@@ -1,5 +1,5 @@
 import type { Twin, WhyNowVerdict } from "../api/types";
-import type { TwinCurve } from "./data";
+import type { Compare, StoryData, TwinCurve } from "./data";
 import { branchEnd, centreline, pieceEnd, S_ADVANCE, S_SHIFT, STRAIGHT, type PieceKind, type Pose } from "./kit";
 
 /**
@@ -18,8 +18,9 @@ import { branchEnd, centreline, pieceEnd, S_ADVANCE, S_SHIFT, STRAIGHT, type Pie
  * lanes on the right, the ones that died or pivoted on the left.
  */
 export const Y_PER_MONTH = 0.5;
-/** Distance between lane centres: three S-bends, so neighbouring lanes can each drift one step and never touch. */
-export const LANE_GAP = 3 * S_SHIFT;
+/** Distance between lane centres: four S-bends, so neighbouring lanes can each drift one step and never touch. */
+const LANE_STEPS = 4;
+export const LANE_GAP = LANE_STEPS * S_SHIFT;
 const MOMENTUM_STEP = 0.33;
 
 export interface PlacedPiece {
@@ -43,6 +44,7 @@ export interface Lane {
   /** -1 left (didn't make it), +1 right (survived), 0 our line. */
   side: -1 | 0 | 1;
   curve: TwinCurve | null;
+  proximityBasis?: "revenue" | "price";
   /** Dense centreline, monotonic in y: where a train on this lane is at each y. */
   path: Pose[];
   /** Month the line ends in a buffer stop, or null if it runs on. */
@@ -52,7 +54,7 @@ export interface Lane {
 export interface Network {
   pieces: PlacedPiece[];
   lanes: Lane[];
-  /** Where the trunk starts (negative: before month 0). */
+  /** Departure position on the trunk, before month 0. */
   startY: number;
   /** Last month shown on the timeline. */
   horizonMonth: number;
@@ -66,6 +68,8 @@ export interface NetworkInput {
   curves: TwinCurve[];
   ourMonth: number;
   closestTwin: string | null;
+  receipts?: StoryData["receipts"];
+  comparison?: Compare | null;
   growthPct: number | null;
   whyNow: Pick<WhyNowVerdict, "verdict">[];
 }
@@ -101,10 +105,50 @@ export function buildNetwork(input: NetworkInput): Network {
   // Survivors to the right, the rest to the left; the twin most like us sits closest to our line.
   const winners = input.curves.filter((c) => c.status === "alive" || c.status === "acquired");
   const losers = input.curves.filter((c) => !winners.includes(c));
-  const byCloseness = (a: TwinCurve, b: TwinCurve) => Number(b.twin === input.closestTwin) - Number(a.twin === input.closestTwin) || (a.endMonth ?? horizonMonth) - (b.endMonth ?? horizonMonth);
+  // Compare monthly gross receipts only where both businesses have an observation
+  // at the same age and in the same currency. Missing months are not zero sales.
+  const distances = new Map(input.curves.map((c) => {
+    const overlap = c.points.flatMap((p) => {
+      const ours = input.receipts?.byMonth[p.month];
+      return ours != null && p.revenue != null && p.revenueCurrency
+        ? [{ month: p.month, ours, theirs: p.revenue, currency: p.revenueCurrency.toUpperCase() }] : [];
+    }).sort((a, b) => a.month - b.month);
+    const base = overlap.find((p) => p.ours > 0 && p.theirs > 0);
+    const points = overlap.flatMap((p) => {
+      let ours = p.ours, theirs = p.theirs;
+      if (p.currency !== input.receipts?.currency.toUpperCase()) {
+        // Across currencies compare growth from a shared observation, never face values.
+        if (!base || p.month <= base.month || p.currency !== base.currency) return [];
+        ours /= base.ours;
+        theirs /= base.theirs;
+      }
+      const scale = Math.max(ours, theirs);
+      return [{ month: p.month, gap: scale > 0 ? Math.abs(ours - theirs) / scale : 0 }];
+    });
+    return [c.twin, points] as const;
+  }));
+  const priceGap = (curve: TwinCurve) => {
+    const row = input.comparison?.rows?.find((r) => r.twin === curve.twin);
+    return input.receipts && row?.theirsAtSameMonth && row.theirsAtSameMonth.month <= ourMonth &&
+      row.theirsAtSameMonth.currency?.toUpperCase() === input.receipts.currency.toUpperCase() ? row.priceGapPct : null;
+  };
+  const rank = (curve: TwinCurve) => {
+    const samples = distances.get(curve.twin)!;
+    if (samples.length) return samples.reduce((sum, p) => sum + p.gap, 0) / samples.length;
+    const gap = priceGap(curve);
+    if (gap != null) return 2 + Math.abs(gap) / (100 + Math.abs(gap));
+    return !input.receipts && curve.twin === input.closestTwin ? 3 : 4;
+  };
+  const byCloseness = (a: TwinCurve, b: TwinCurve) => rank(a) - rank(b) || a.twin.localeCompare(b.twin);
+  // The examples at the final fork occupy the two lanes beside our train.
+  // All remaining lanes retain their evidence-based similarity order.
+  const loser = losers.find((c) => c.twin === input.closestTwin && c.endMonth !== null) ?? losers.find((c) => c.endMonth !== null) ?? null;
+  const winner = [...winners].sort((a, b) => b.points.length - a.points.length || byCloseness(a, b))[0] ?? null;
+  const branchOrder = (curves: TwinCurve[], example: TwinCurve | null) =>
+    [...curves].sort((a, b) => Number(b === example) - Number(a === example) || byCloseness(a, b));
   const sides: { side: -1 | 1; curves: TwinCurve[] }[] = [
-    { side: -1, curves: [...losers].sort(byCloseness) },
-    { side: 1, curves: [...winners].sort(byCloseness) },
+    { side: -1, curves: branchOrder(losers, loser) },
+    { side: 1, curves: branchOrder(winners, winner) },
   ];
 
   // Trunk: outermost lanes branch first, one left slot and one right slot per step, back to back. A slot
@@ -112,7 +156,10 @@ export function buildNetwork(input: NetworkInput): Network {
   // one S-bend apart and the lines fan out in step, 0.913 apart (track beds are 0.90 wide).
   const order: ({ curve: TwinCurve; side: -1 | 1; k: number } | null)[] = [];
   const depth = Math.max(...sides.map((s) => s.curves.length), 0);
-  for (let k = depth; k >= 1; k--) for (const s of sides) order.push(s.curves[k - 1] ? { curve: s.curves[k - 1]!, side: s.side, k } : null);
+  for (let k = depth; k >= 1; k--) {
+    for (const s of sides) order.push(s.curves[k - 1] ? { curve: s.curves[k - 1]!, side: s.side, k } : null);
+    if (k > 1) order.push(null, null);
+  }
 
   const pieces: PlacedPiece[] = [];
   let n = 0;
@@ -124,7 +171,10 @@ export function buildNetwork(input: NetworkInput): Network {
 
   // Lay the trunk from y = 0 first, then shift it back so every lane reaches its place by month 0.
   const switches: { at: Pose; entry: NonNullable<(typeof order)[number]> }[] = [];
-  let cursor: Pose = { x: 0, y: 0, heading: 0 };
+  // Continue the straight track behind the departure point so every car rests
+  // on its own section of rail and the sleepers reach beyond the lower edge.
+  let cursor: Pose = { x: 0, y: -3 * STRAIGHT, heading: 0 };
+  while (cursor.y < 0) cursor = place("track_straight", cursor, "trunk");
   cursor = place("track_straight", cursor, "trunk");
   for (const entry of order) {
     if (!entry) {
@@ -134,7 +184,7 @@ export function buildNetwork(input: NetworkInput): Network {
     switches.push({ at: cursor, entry });
     cursor = place(entry.side < 0 ? "track_switch_left" : "track_switch_right", cursor, "trunk");
   }
-  const needed = Math.max(0, ...switches.map((s) => s.at.y + 3 * s.entry.k * S_ADVANCE)) + STRAIGHT;
+  const needed = Math.max(0, ...switches.map((s) => s.at.y + LANE_STEPS * s.entry.k * S_ADVANCE)) + STRAIGHT;
   const startY = -needed;
   for (const p of pieces) {
     p.pose = { ...p.pose, y: p.pose.y + startY };
@@ -158,15 +208,19 @@ export function buildNetwork(input: NetworkInput): Network {
     const swKind = side < 0 ? "track_switch_left" : "track_switch_right";
     const branch = branchEnd(swKind, s.at);
     let p = place(side < 0 ? "track_curve_right" : "track_curve_left", branch, id);
-    // Out to the lane's base position: 3k S-bends in total, the switch + curve back was the first.
-    for (let i = 1; i < 3 * k; i++) p = sBend(place, p, side, id);
+    // Out to the lane's base position: LANE_STEPS × k S-bends in total, the switch + curve back was the first.
+    for (let i = 1; i < LANE_STEPS * k; i++) p = sBend(place, p, side, id);
     const baseX = side * k * LANE_GAP;
     const endY = curve.endMonth !== null ? curve.endMonth * Y_PER_MONTH : null;
     const stopY = endY ?? horizonMonth * Y_PER_MONTH;
     while (p.y < stopY - 0.01) {
       const month = Math.max(0, p.y / Y_PER_MONTH);
       const m = momentum(curve, month);
-      const target = baseX + (m > MOMENTUM_STEP ? S_SHIFT : m < -MOMENTUM_STEP ? -S_SHIFT : 0);
+      const sample = distances.get(curve.twin)!.slice().reverse().find((p) => p.month <= month);
+      const drift = sample && month <= ourMonth
+        ? side * (sample.gap < 0.25 ? -1 : sample.gap > 0.65 ? 1 : 0)
+        : m > MOMENTUM_STEP ? 1 : m < -MOMENTUM_STEP ? -1 : 0;
+      const target = baseX + drift * S_SHIFT;
       const room = stopY - p.y;
       if (p.y >= 0 && Math.abs(target - p.x) > S_SHIFT / 2 && room > S_ADVANCE) p = sBend(place, p, target > p.x ? 1 : -1, id);
       else p = place("track_straight", p, id);
@@ -176,6 +230,7 @@ export function buildNetwork(input: NetworkInput): Network {
     lanes.push({
       id,
       kind: "twin",
+      proximityBasis: distances.get(curve.twin)!.length ? "revenue" : priceGap(curve) != null ? "price" : undefined,
       label: curve.twin,
       status: curve.status,
       side,
@@ -190,8 +245,6 @@ export function buildNetwork(input: NetworkInput): Network {
   const doors = place("track_switch_left", cursor, "trunk");
   lanes.push({ id: "ours", kind: "ours", label: "Us", status: "ours", side: 0, curve: null, path: [...ourPath, ...centreline("track_switch_left", cursor)], endMonth: null });
 
-  const loser = input.curves.find((c) => c.twin === input.closestTwin && c.endMonth !== null) ?? losers.find((c) => c.endMonth !== null) ?? null;
-  const winner = [...winners].sort((a, b) => b.points.length - a.points.length)[0] ?? null;
   const futureMonths = 24;
   // Losing door: branch left, live as long as the closest dead twin had left at our age, then stop.
   {

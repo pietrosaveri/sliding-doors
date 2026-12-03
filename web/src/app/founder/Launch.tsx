@@ -1,4 +1,6 @@
-import { call } from "../session";
+import { useEffect, useRef } from "react";
+import { MarketMonitor } from "./MarketMonitor";
+import { call, useRoute } from "../session";
 import { Action, Empty, ErrorNote, eur, Loading, More, Page, Pill, Quote, Reveal, Route, Section, Stop, useLoad } from "../kit";
 import type { Tier } from "../../api/types";
 import type { GoToMarket, StartupFull } from "../types";
@@ -9,6 +11,15 @@ const BILLING: Record<string, string> = { monthly: "per month", yearly: "per yea
 /** Launcher: positioning and price tiers learnt from the twins, published as real CREEM products. */
 export function Launch({ id }: { id: string }) {
   const { data: s, error } = useLoad<StartupFull>(`/startups/${id}`);
+  const { params } = useRoute();
+  const salesRef = useRef<HTMLDivElement>(null);
+  const salesRequested = params.get("section") === "how-to-sell";
+  useEffect(() => {
+    if (salesRequested && s) {
+      salesRef.current?.focus({ preventScroll: true });
+      salesRef.current?.scrollIntoView({ block: "start" });
+    }
+  }, [salesRequested, s?.id]);
   if (error) return <ErrorNote error={error} />;
   if (!s) return <Loading />;
   const plan = s.research.launchPlan;
@@ -18,7 +29,7 @@ export function Launch({ id }: { id: string }) {
   return (
     <Page
       title="Launch"
-      lead="How to sell, and at what price: learnt from what the twins charged, how the survivors found customers and what killed the rest."
+      lead="Your positioning, sales plan and prices, informed by what’s changing in your market."
       actions={
         <>
           {unpublished > 0 && (
@@ -26,18 +37,19 @@ export function Launch({ id }: { id: string }) {
               Publish {unpublished} on CREEM
             </Action>
           )}
-          <Action kind="outline" confirm="Ask Claude for a new plan? It replaces the current one (paid call, about a minute)." run={() => call(`/startups/${id}/launch/plan`, { body: {} })}>
-            New plan with Claude
-          </Action>
         </>
       }
     >
-      {!plan ? (
-        <Empty>No plan yet. Ask Claude for one.</Empty>
-      ) : (
+      <div className="launch-overview">
+        {plan ? <Positioning text={plan.positioning} tiers={plan.tiers} live={launched.length} gtm={plan.goToMarket} /> :
+          <Section title="Positioning"><div ref={salesRef} className="sales-destination" tabIndex={-1}><Empty>Create a sales plan to see your positioning.</Empty></div></Section>}
+        <MarketMonitor id={id} hasPlan={!!plan} />
+      </div>
+      {plan && (
         <>
-          <Positioning text={plan.positioning} tiers={plan.tiers} live={launched.length} gtm={plan.goToMarket} />
-          {plan.goToMarket && <HowToSell gtm={plan.goToMarket} />}
+          {(plan.goToMarket || salesRequested) && <div className="sales-destination" ref={salesRef} tabIndex={-1}>
+            {plan.goToMarket ? <HowToSell gtm={plan.goToMarket} /> : <Section title="How to sell"><p>This plan has no sales guidance yet. Use “Update sales plan” above to refresh it.</p></Section>}
+          </div>}
           <Section title="Your price list" note="Paid tiers are real CREEM products with a checkout. Open “Why this price” to see what the twins charged.">
             <div className="tiers">
               {plan.tiers.map((t, i) => (
@@ -120,7 +132,7 @@ function HowToSell({ gtm }: { gtm: GoToMarket }) {
           </ol>
         </Stop>
 
-        <Stop n={++n} kicker="This month" title="Your first moves">
+        <Stop n={++n} kicker="This month" title="First steps">
           <ol className="moves stagger">
             {gtm.firstSteps.map((s, i) => (
               <li key={i}>

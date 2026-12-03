@@ -1,3 +1,4 @@
+import type { RankedInvestor, StartupFull } from "../app/types";
 import { call } from "../app/session";
 import type { Killer, StartupDetail, Twin, WhyNowVerdict } from "../api/types";
 
@@ -35,7 +36,8 @@ export interface Compare {
   ourMonth: number;
   ourMinPrice: number | null;
   closestTwin: string | null;
-  rows: { twin: string; status: Twin["status"]; theirsAtSameMonth: CurvePoint | null; stillAliveAtOurAge: boolean; monthsLeftAtOurAge: number | null; priceGapPct: number | null }[];
+  ourRevenue?: { month: number; revenue: number; currency: string } | null;
+  rows: { theirRevenueAtSameMonth?: { month: number; revenue: number; currency: string; source: string | null; trust: string } | null; twin: string; status: Twin["status"]; theirsAtSameMonth: CurvePoint | null; stillAliveAtOurAge: boolean; monthsLeftAtOurAge: number | null; priceGapPct: number | null }[];
 }
 
 /** Everything the scroll story needs, in one object. */
@@ -49,11 +51,18 @@ export interface StoryData {
   compare: Compare | null;
   /** Our month-over-month growth, from verified CREEM revenue. */
   growthPct: number | null;
+  /** Gross receipts by age in completed months, in the store currency. */
+  receipts?: { currency: string; byMonth: Record<number, number> };
   /** Our verified MRR in cents (CREEM), for the coins in our cargo wagon. */
   mrr: number;
   profile: { oneLiner: string; sector: string; country: string; codename: string } | null;
   /** True when the curves come from the sample fixture, not the backend. */
   sample: boolean;
+  dossier?: {
+    research: StartupFull["research"];
+    compare: Compare | null;
+    investors: RankedInvestor[];
+  };
   /** Why the sample is shown (no history yet, or history too thin to draw). */
   sampleReason?: string;
 }
@@ -67,10 +76,25 @@ async function get<T>(path: string): Promise<T | null> {
  * curves while the history step hasn't run.
  */
 export async function loadStory(startupId: string): Promise<StoryData> {
-  const detail = await get<StartupDetail>(`/startups/${startupId}`);
-  const curves = detail ? await get<TwinCurves>(`/startups/${detail.id}/curves`) : null;
-  const compare = detail ? await get<Compare>(`/startups/${detail.id}/compare`) : null;
+  const detail = await get<StartupDetail & Pick<StartupFull, "research">>(`/startups/${startupId}`);
+  const [curves, compare, investors] = detail ? await Promise.all([
+    get<TwinCurves>(`/startups/${detail.id}/curves`),
+    get<Compare>(`/startups/${detail.id}/compare`),
+    get<RankedInvestor[]>(`/startups/${detail.id}/twin-investors`),
+  ]) : [null, null, null];
+  const dossier = detail ? { research: detail.research, compare, investors: investors ?? [] } : undefined;
   const real = curves?.twins.filter((t) => t.points.length > 0) ?? [];
+  const series = [...(detail?.traction?.series ?? [])].sort((a, b) => a.timestamp - b.timestamp);
+  const firstSale = series.find((p) => p.grossRevenue > 0);
+  const calendarMonth = (date: number) => {
+    const d = new Date(date);
+    return d.getUTCFullYear() * 12 + d.getUTCMonth();
+  };
+  const receipts = detail?.traction && firstSale ? {
+    currency: detail.traction.currency,
+    byMonth: Object.fromEntries(series.filter((p) => p.timestamp >= firstSale.timestamp && calendarMonth(p.timestamp) < calendarMonth(Date.now()))
+      .map((p) => [calendarMonth(p.timestamp) - calendarMonth(firstSale.timestamp), p.grossRevenue])),
+  } : undefined;
   const usable = pickCurves(real.map(withEnd).filter(usableCurve));
   if (detail && usable.length >= 2) {
     return {
@@ -80,16 +104,19 @@ export async function loadStory(startupId: string): Promise<StoryData> {
       killers: detail.research.killers ?? [],
       whyNow: detail.research.whyNow ?? [],
       curves: usable,
+      receipts,
       compare,
       growthPct: detail.traction?.growthPct ?? null,
       mrr: detail.traction?.mrr ?? 0,
       profile: { oneLiner: detail.oneLiner, sector: detail.sector, country: detail.country, codename: detail.codename },
       sample: false,
+      dossier,
     };
   }
   const sample = (await import("../dev/sample-story.json")).default as unknown as Omit<StoryData, "sample" | "startupId" | "mrr" | "profile">;
   return {
     ...sample,
+    dossier,
     startupId: detail?.id ?? null,
     name: detail?.name ?? sample.name,
     mrr: detail?.traction?.mrr ?? 0,

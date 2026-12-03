@@ -279,3 +279,10 @@
     transition: none;
   }
 }
+
+.launch-overview .hero {
+  grid-template-columns: minmax(0, 1fr);
+}
+.launch-overview .hero-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+}

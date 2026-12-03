@@ -14,8 +14,6 @@ import { useBubbles, useClock } from "./Bubble";
 
 /** Scroll position in screens, written by the page, smoothed here every frame. */
 export const scroll = { target: 0, current: 0 };
-/** Screen pixels kept free on the left for the chapter cards. */
-export const CARD_SPACE = 400;
 
 const OURS = { body: "#F2A03D", accent: "#F6C453" };
 const TWIN_BODY = "#6F79B8";
@@ -30,21 +28,19 @@ export function StoryScene({ net, data }: { net: Network; data: StoryData }) {
   useGLTF(MODELS.tracks);
   useGLTF(MODELS.trains);
   useGLTF(MODELS.stations);
-  useGLTF(MODELS.nature);
   useGLTF(MODELS.props);
   const frame = useRef<Frame>(frameAt(0, net));
   const { camera, size } = useThree();
   const twins = net.lanes.filter((l) => l.kind === "twin");
 
   useFrame((_, dt) => {
-    scroll.current += (scroll.target - scroll.current) * (1 - Math.exp(-dt * 6));
-    frame.current = frameAt(scroll.current, net);
+    scroll.current += (scroll.target - scroll.current) * (1 - Math.exp(-Math.min(dt, 0.08) * 4));
+    frame.current = frameAt(scroll.current, net, size);
     const f = frame.current;
     // Fixed straight top view: x right, plan-forward = screen up. Content sits right of the chapter cards.
     const cam = camera as THREE.OrthographicCamera;
     const width = f.camera.width;
-    const shift = (CARD_SPACE / 2 / size.width) * width;
-    const [x, , z] = toThree(f.camera.x - shift, f.camera.y);
+    const [x, , z] = toThree(f.camera.x, f.camera.y);
     cam.position.set(x, 80, z);
     cam.up.set(0, 0, -1);
     cam.lookAt(x, 0, z);
@@ -61,7 +57,6 @@ export function StoryScene({ net, data }: { net: Network; data: StoryData }) {
       <color attach="background" args={["#E9EEDC"]} />
       <hemisphereLight args={["#ffffff", "#c8c2b0", 1.6]} />
       <directionalLight position={[-6, 20, 8]} intensity={1.5} />
-      <Ground net={net} />
       <Tracks net={net} frame={frame} />
       <BufferStopAnchors net={net} />
       <HomeStation y={net.startY + 1} />
@@ -101,7 +96,7 @@ export function StoryScene({ net, data }: { net: Network; data: StoryData }) {
         .filter((l) => l.kind === "future_win" || l.kind === "future_lose")
         .map((lane) => (
           <Follow key={lane.id} lane={lane} frame={frame} y={(f) => net.ourMonth * Y_PER_MONTH + f.futures * ((lane.endMonth ?? net.ourMonth + 24) - net.ourMonth) * Y_PER_MONTH}>
-            <Anchor id={lane.id} position={[lane.kind === "future_lose" ? -1.6 : 1.6, 0.9, 0]} />
+            <Anchor id={lane.id} position={[lane.kind === "future_lose" ? -0.5 : 0.5, 0.9, 0]} />
           </Follow>
         ))}
       <Signals whyNow={data.whyNow} />
@@ -119,21 +114,19 @@ function Tracks({ net, frame }: { net: Network; frame: React.RefObject<Frame> })
     net.pieces.forEach((p, i) => byKind.set(p.kind, [...(byKind.get(p.kind) ?? []), i]));
     return [...byKind.entries()].flatMap(([kind, idx]) => (kit.get(kind as never) ?? []).map((part) => ({ part, idx, mesh: new THREE.InstancedMesh(part.geometry, part.material, idx.length) })));
   }, [kit, net]);
-  const shown = useRef<number[]>(net.pieces.map(() => 0));
+
   const tmp = useMemo(() => ({ m: new THREE.Matrix4(), q: new THREE.Quaternion(), s: new THREE.Vector3(), p: new THREE.Vector3(), y: new THREE.Vector3(0, 1, 0) }), []);
 
   useEffect(() => () => groups.forEach((g) => g.mesh.dispose()), [groups]);
 
-  useFrame((_, dt) => {
+  useFrame(() => {
     const f = frame.current;
-    net.pieces.forEach((p, i) => {
-      const want = p.y0 <= f.revealY(p.owner) ? 1 : 0;
-      shown.current[i] = moveTowards(shown.current[i]!, want, dt * 3.5);
-    });
     for (const g of groups) {
       g.idx.forEach((pi, k) => {
         const p = net.pieces[pi]!;
-        const s = shown.current[pi]!;
+        // Only the leading edge is animated. Rail under a train is already seated,
+        // even after a chapter jump or a fast reverse scroll.
+        const s = Math.min(1, Math.max(0, (f.revealY(p.owner) - p.y0) / 2));
         const e = easeOutBack(s);
         const [x, , z] = toThree(p.pose.x, p.pose.y);
         tmp.p.set(x, (1 - e) * 1.5, z);
@@ -187,6 +180,7 @@ interface TrainProps {
 }
 
 const SLOTS = 4;
+const TWIN_SCALE = 1.24;
 const KINDS: CarKind[] = ["train_loco", "train_wagon", "train_cargo"];
 
 /** A train built from the Astra cars, following its lane. Cargo coins follow revenue; stopped trains turn grey. */
@@ -209,6 +203,7 @@ function Train({ id, lane, colors, frame, cars, y, coins, emblem, ghost, visible
     const gold = fade(findMaterial(scene, "Gold") ?? new THREE.MeshStandardMaterial({ color: "#F2C14E" }));
     const slots = Array.from({ length: SLOTS }, () => {
       const group = new THREE.Group();
+      if (lane.kind === "twin") group.scale.setScalar(TWIN_SCALE);
       const byKind = Object.fromEntries(
         KINDS.map((k) => {
           const car = cloneCar(scene, k, { body, accent });
@@ -243,7 +238,7 @@ function Train({ id, lane, colors, frame, cars, y, coins, emblem, ghost, visible
     }
     coinMesh.count = 0;
     return { slots, body, accent, coinMesh };
-  }, [scene, colors.body, colors.accent, emblem, ghost]);
+  }, [scene, colors.body, colors.accent, emblem, ghost, lane.kind]);
 
   useFrame(() => {
     const f = frame.current;
@@ -258,7 +253,7 @@ function Train({ id, lane, colors, frame, cars, y, coins, emblem, ghost, visible
       slot.group.visible = show && kind !== undefined;
       if (!kind) return;
       for (const k of KINDS) slot.byKind[k].visible = k === kind;
-      const len = CAR_LENGTH[kind];
+      const len = CAR_LENGTH[kind] * slot.group.scale.x;
       const centre = along - len / 2;
       along -= len + CAR_GAP;
       const pose: Pose = poseAtY(lane.path, centre);
@@ -295,7 +290,7 @@ function Follow({ lane, frame, y, visible, children }: { lane: Lane; frame: Reac
     const g = ref.current;
     if (!g) return;
     const f = frame.current;
-    const pose = poseAtY(lane.path, y(f) - CAR_LENGTH.train_loco / 2);
+    const pose = poseAtY(lane.path, y(f) - CAR_LENGTH.train_loco * (lane.kind === "twin" ? TWIN_SCALE : 1) / 2);
     const [x, , z] = toThree(pose.x, pose.y);
     g.position.set(x, RAIL_TOP, z);
     g.visible = visible ? visible(f) : true;
@@ -368,45 +363,6 @@ function HomeStation({ y }: { y: number }) {
   const station = useMemo(() => cloneAsset(scene, "station_home"), [scene]);
   const [x, , z] = toThree(0, y);
   return <primitive object={station} position={[x, 0, z]} />;
-}
-
-const NATURE = ["pine_tall", "pine_tall", "pine_small", "pine_small", "pine_autumn", "tree_round", "bush", "rock_a", "rock_b"];
-
-/** Ground and a few pines, rocks and bushes (snow-capped: we end in Lapland), kept away from every track. */
-function Ground({ net }: { net: Network }) {
-  const { scene } = useGLTF(MODELS.nature);
-  const items = useMemo(() => {
-    const out: { obj: THREE.Object3D; x: number; y: number; s: number; r: number }[] = [];
-    let seed = 7;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const yMin = net.startY - 6;
-    const yMax = net.horizonMonth * Y_PER_MONTH + 10;
-    for (let i = 0; out.length < 45 && i < 3000; i++) {
-      const x = (rnd() - 0.5) * 50;
-      const y = yMin + rnd() * (yMax - yMin);
-      const clear = net.lanes.every((l) => Math.abs(poseAtY(l.path, y).x - x) > 1.8 || y < l.path[0]!.y - 1 || y > l.path.at(-1)!.y + 2) && Math.abs(x) > 2.4;
-      const nearHome = Math.abs(x) < 9 && y < net.startY + 9;
-      if (clear && !nearHome) out.push({ obj: cloneAsset(scene, NATURE[Math.floor(rnd() * NATURE.length)]!), x, y, s: 0.9 + rnd() * 0.5, r: rnd() * Math.PI * 2 });
-    }
-    return out;
-  }, [net, scene]);
-  const yMid = -((net.startY + net.horizonMonth * Y_PER_MONTH) / 2);
-  return (
-    <>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, yMid]}>
-        <planeGeometry args={[120, net.horizonMonth * Y_PER_MONTH - net.startY + 80]} />
-        <meshStandardMaterial color="#E9EEDC" roughness={1} />
-      </mesh>
-      {items.map((t, i) => {
-        const [x, , z] = toThree(t.x, t.y);
-        return <primitive key={i} object={t.obj} position={[x, 0, z]} scale={t.s} rotation={[0, t.r, 0]} />;
-      })}
-    </>
-  );
-}
-
-function moveTowards(v: number, target: number, step: number) {
-  return v < target ? Math.min(target, v + step) : Math.max(target, v - step);
 }
 
 function easeOutBack(t: number) {

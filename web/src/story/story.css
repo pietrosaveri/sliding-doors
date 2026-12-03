@@ -13,21 +13,21 @@
   margin-top: calc(-100vh + 64px);
   pointer-events: none;
 }
-.chapter-pin {
-  height: calc(100% - 55vh);
-}
 .chapter-card {
-  position: sticky;
-  top: calc(64px + 24px);
+  position: absolute;
+  top: 24px;
+  left: 24px;
+  z-index: 32;
+  max-height: calc(100% - 48px);
+  overflow-y: auto;
   width: 340px;
-  margin-left: 24px;
+
   padding: 24px;
   border-radius: var(--r-lg);
   background: var(--surface);
   border: 1px solid var(--hairline);
   display: grid;
   gap: 10px;
-  justify-items: start;
   pointer-events: auto;
 }
 .chapter-card h2 {
@@ -42,8 +42,8 @@
 
 .story-month {
   position: absolute;
-  right: 28px;
-  bottom: 24px;
+  right: 88px;
+  bottom: 20px;
   display: grid;
   justify-items: end;
   font: 500 56px/1 var(--display);
@@ -71,33 +71,47 @@
 }
 @media (max-width: 760px) {
   .chapter-card {
-    width: auto;
-    margin: 0 16px;
+    top: 16px;
+    left: 16px;
+    width: min(340px, calc(100% - 32px));
+    max-height: 38%;
+    padding: 16px;
   }
 }
 
-.story-chips {
-  position: absolute;
-  top: 16px;
-  right: 24px;
+.company-meta, .company-pills {
   display: flex;
-  gap: 4px;
-  padding: 4px;
-  border-radius: var(--r-full);
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid var(--hairline);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
-.story-chips button {
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--r-full);
-  background: transparent;
-  font: 600 13px var(--text);
+.company-meta, .company-details small {
   color: var(--mute);
-  cursor: pointer;
+  font-size: 13px;
 }
-.story-chips button.on {
-  background: var(--slate);
-  color: var(--on-slate);
+.company-details {
+  overflow-wrap: anywhere;
+}
+.company-details section {
+  display: grid;
+  gap: 5px;
+}
+.company-details h3, .company-details h4 {
+  margin: 0;
+  font-size: 15px;
+}
+.chapter-card:has(.company-details) {
+  overscroll-behavior: contain;
+}
+
+.trajectory {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+.trajectory .more {
+  width: 100%;
+}
+.trajectory h3 {
+  font-size: 15px;
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { placeLabel, type LabelBox } from "./label-layout";
 import * as THREE from "three";
 
 /**
@@ -34,6 +35,7 @@ function shown(o: THREE.Object3D | null): boolean {
 
 /** Called from the scene's frame loop, after the camera moved: puts every anchored bubble on screen. */
 export function projectBubbles(camera: THREE.Camera, width: number, height: number) {
+  const occupied: LabelBox[] = [];
   for (const [id, el] of elements) {
     const a = anchors.get(id);
     if (!a || !shown(a)) {
@@ -44,9 +46,14 @@ export function projectBubbles(camera: THREE.Camera, width: number, height: numb
     v.setFromMatrixPosition(a.matrixWorld).project(camera);
     const x = ((v.x + 1) / 2) * width;
     const y = ((1 - v.y) / 2) * height;
-    const offscreen = x < -200 || y < -100 || x > width + 200 || y > height + 100;
-    el.style.visibility = offscreen ? "hidden" : "visible";
-    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    const placed = x >= 0 && x <= width && y >= 0 && y <= height
+      ? placeLabel({ x, y, width: el.offsetWidth, height: el.offsetHeight }, occupied, width, height)
+      : null;
+    el.style.visibility = placed ? "visible" : "hidden";
+    if (placed) {
+      occupied.push(placed);
+      el.style.transform = `translate(${placed.x.toFixed(1)}px, ${placed.y.toFixed(1)}px)`;
+    }
   }
 }
 

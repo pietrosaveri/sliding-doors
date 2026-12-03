@@ -6,6 +6,15 @@
   gap: 32px;
   align-items: center;
 }
+/* Inset the wallet totals past the deepest point of each printed notch. */
+.wallet .ticket3d-face {
+  padding-inline-start: 8.5cqw;
+}
+.wallet .ticket3d-stub {
+  padding-inline: 0.6cqw 8cqw;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9cqw;
+}
 .wallet-left {
   font: 600 7.5cqw/1 var(--display);
   letter-spacing: -0.02em;

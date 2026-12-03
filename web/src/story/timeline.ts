@@ -7,9 +7,9 @@ import { poseAtY, Y_PER_MONTH, type Network } from "./layout";
  */
 export const CHAPTERS = [
   { id: "hero", vh: 110, tab: "Your train" },
-  { id: "idea", vh: 160, tab: "Twins" },
-  { id: "time", vh: 420, tab: "Time machine" },
-  { id: "us", vh: 160, tab: "You now" },
+  { id: "idea", vh: 260, tab: "Twins" },
+  { id: "time", vh: 510, tab: "Time machine" },
+  { id: "us", vh: 200, tab: "You now" },
   { id: "doors", vh: 220, tab: "Two doors" },
 ] as const;
 
@@ -51,16 +51,14 @@ export interface Frame {
 const LOOKAHEAD = 7;
 
 /** `screens` = scroll position in viewport heights. */
-export function frameAt(screens: number, net: Network): Frame {
+export function frameAt(screens: number, net: Network, viewport = { width: 1460, height: 737 }): Frame {
   const chapter = [...CHAPTERS].reverse().find((c) => screens >= CHAPTER_START[c.id])?.id ?? "hero";
   const t = clamp01((screens - CHAPTER_START[chapter]) / (CHAPTERS.find((c) => c.id === chapter)!.vh / 100));
   const homeY = net.startY + 1;
   const ourAgeY = net.ourMonth * Y_PER_MONTH;
   const lastMonth = net.horizonMonth - 6;
-  const width = Math.max(16, Math.max(0, ...net.lanes.filter((l) => l.kind === "twin").map((l) => Math.abs(poseAtY(l.path, 0).x))) * 2 + 5);
-
   const at = (id: ChapterId) => (CHAPTER_START[id] <= screens ? (id === chapter ? t : 1) : 0);
-  const idea = ease(at("idea"));
+  const idea = easeInOut(at("idea"));
   const time = easeInOut(at("time"));
   const us = easeInOut(at("us"));
   const doors = easeInOut(at("doors"));
@@ -78,17 +76,36 @@ export function frameAt(screens: number, net: Network): Frame {
 
   // Camera: close on our train, pull back over the fan, follow the front through time, come back to us, look ahead.
   // Trains stay big: never wider than the lanes need.
-  const hero = { x: 1, y: homeY - 0.5, width: 11 };
-  const wide = { x: 0, y: preY + 3, width };
-  const follow = { x: 0, y: front + 1, width };
+  const aspect = viewport.width / Math.max(1, viewport.height);
+  const heroWidth = Math.max(9.8, 4.6 * aspect);
+  const hero = { x: 0, y: net.startY - 0.85 + 0.44 * heroWidth / aspect, width: heroWidth };
+  let left = 0;
+  let right = 0;
+  for (const lane of net.lanes) {
+    if (lane.kind !== "twin") continue;
+    // Include both ends of a consist as it rounds the switches.
+    const y = Math.min(twinY(lane.id, lane.endMonth), preY + 4 + month * Y_PER_MONTH);
+    for (const location of [y, y - 3, y - 7]) {
+      const x = poseAtY(lane.path, location).x;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+  }
+  const gutter = Math.min(100, viewport.width * 0.12);
+  const usable = Math.max(1, viewport.width - 2 * gutter);
+  const width = Math.max(9.8, (right - left + 1.8) * viewport.width / usable);
+  const wide = { x: (left + right) / 2, y: preY + 2, width };
+  const follow = { ...wide, y: front - 1 };
   const back = { x: 0, y: ourAgeY + 1, width: 12 };
   const ahead = { x: 0, y: ourAgeY + 8, width: 17 };
   let camera = hero;
-  // Leave the hero shot quickly, then ride along with the sweep (and the trains on it).
-  if (chapter === "idea") camera = mix(hero, wide, Math.min(1, idea * 3));
-  if (chapter === "time") camera = mix(wide, follow, clamp01(time * 6));
-  // Rewind fast to our train (it may be far behind the twins' last month), then hold on it.
-  if (chapter === "us") camera = mix(follow, back, clamp01(us * 3));
+  if (chapter === "idea") camera = {
+    ...wide,
+    y: lerp(hero.y + (preY - net.startY), wide.y, idea),
+    width: Math.max(wide.width, lerp(hero.width, wide.width, idea)),
+  };
+  if (chapter === "time") camera = mix({ ...wide, y: front + 2 }, follow, easeInOut(clamp01(time * 3)));
+  if (chapter === "us") camera = mix(follow, back, us);
   if (chapter === "doors") camera = mix(back, ahead, doors);
 
   return {
@@ -97,11 +114,11 @@ export function frameAt(screens: number, net: Network): Frame {
     month,
     ourY,
     twinY,
-    twinVisible: (laneId) => time > 0 || (idea > 0 && preY + 6 >= ownStart(laneId)),
+    twinVisible: (laneId) => time > 0 || (idea > 0 && preY + 4 >= ownStart(laneId)),
     revealY: (owner) => {
-      if (owner === "trunk") return lerp(homeY + 4, Math.max(0, ourAgeY) + 2.3, idea);
-      if (owner.startsWith("future:")) return ourAgeY + doors * (24 * Y_PER_MONTH + 4);
-      return time > 0 ? front + LOOKAHEAD : idea >= 0.25 ? preY + LOOKAHEAD : -Infinity;
+      if (owner === "trunk") return Math.max(preY + LOOKAHEAD, lerp(homeY + LOOKAHEAD, ourAgeY + LOOKAHEAD, idea));
+      if (owner.startsWith("future:")) return doors > 0 ? ourAgeY + doors * 24 * Y_PER_MONTH + LOOKAHEAD : -Infinity;
+      return front + LOOKAHEAD + (1 - idea) * 4;
     },
     futures: doors,
     camera,
@@ -113,5 +130,4 @@ function mix(a: Frame["camera"], b: Frame["camera"], t: number): Frame["camera"]
 }
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
-const ease = (t: number) => 1 - (1 - t) ** 3;
-const easeInOut = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
+const easeInOut = (t: number) => t * t * (3 - 2 * t);

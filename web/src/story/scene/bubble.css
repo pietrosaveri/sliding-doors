@@ -113,31 +113,23 @@
   color: #191c1f;
 }
 
-/* Open: a short card under the pill. */
-.bubble-card {
-  position: absolute;
-  top: 40px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 280px;
-  padding: 16px 18px;
-  border-radius: 20px;
-  background: #ffffff;
-  border: 1px solid #e8e6e1;
-  color: #191c1f;
+.bubble-card, .chapter-summary {
   display: grid;
-  gap: 8px;
-  animation: bubble-in 0.18s ease-out;
-  text-align: left;
+  gap: 10px;
 }
-@keyframes bubble-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, -6px);
-  }
-}
-.bubble-title {
-  font: 500 17px/1.25 var(--display, "Inter Tight", sans-serif);
+.chapter-summary { justify-items: start; }
+.story-selection:empty, .story-selection:not(:empty) + .chapter-summary { display: none; }
+.story-detail-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.bubble-close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: 20px;
+  cursor: pointer;
 }
 .bubble-card p {
   margin: 0;

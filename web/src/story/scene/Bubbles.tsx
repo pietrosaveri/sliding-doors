@@ -2,6 +2,7 @@ import { killerLabel, VERDICT_LABEL } from "../../lib/labels";
 import type { StoryData } from "../data";
 import type { Lane, Network } from "../layout";
 import { Bubble, short, useClock } from "./Bubble";
+import { Trajectory } from "../Trajectory";
 import { twinAccent } from "./StoryScene";
 
 /**
@@ -25,7 +26,7 @@ export function Bubbles({ data, net }: { data: StoryData; net: Network }) {
       {net.lanes
         .filter((l) => l.kind === "future_win" || l.kind === "future_lose")
         .map((lane) => (
-          <FutureBubble key={lane.id} lane={lane} />
+          <FutureBubble key={lane.id} lane={lane} net={net} data={data} />
         ))}
     </div>
   );
@@ -42,7 +43,7 @@ function OurBubble({ data, net }: { data: StoryData; net: Network }) {
       title={data.name}
       lines={[
         `Verified MRR: €${Math.round(data.mrr / 100).toLocaleString("en")} (CREEM)`,
-        data.compare?.closestTwin ? `Closest twin at your age: ${data.compare.closestTwin}` : null,
+        data.compare?.closestTwin ? `Closest listed price at your age: ${data.compare.closestTwin}` : null,
         closest?.priceGapPct != null ? `You charge ${Math.abs(Math.round(closest.priceGapPct))}% ${closest.priceGapPct >= 0 ? "more" : "less"} than they did` : null,
       ]}
       note="Coins in your cart: your real sales."
@@ -75,7 +76,7 @@ function TwinBubble({ lane, accent, data }: { lane: Lane; accent: string; data: 
       dot={stopped ? undefined : accent}
       label={lane.label}
       title={lane.label}
-      lines={[status, point?.tagline && chapter !== "idea" ? `“${short(point.tagline, 70)}” (${point.asOf.slice(0, 7)})` : null, twin ? short(twin.similarity, 100) : null]}
+      lines={[status, lane.proximityBasis === "revenue" ? "Track proximity compares revenue at the same ages." : lane.proximityBasis === "price" ? "Track proximity compares listed prices at your age." : "There is too little comparable data to rank this route by similarity.", point?.tagline && chapter !== "idea" ? `“${short(point.tagline, 70)}” (${point.asOf.slice(0, 7)})` : null, twin ? short(twin.similarity, 100) : null]}
       sources={[...(twin?.evidence ?? []), ...(point ? [{ url: point.source }] : [])]}
       note="Coins in the cart: estimated from team size and prices on their site."
     />
@@ -122,17 +123,21 @@ function SignalBubbles({ data }: { data: StoryData }) {
   );
 }
 
-function FutureBubble({ lane }: { lane: Lane }) {
+function FutureBubble({ lane, net, data }: { lane: Lane; net: Network; data: StoryData }) {
   const chapter = useClock((s) => s.chapter);
   if (chapter !== "doors") return null;
   const lose = lane.kind === "future_lose";
+  const favoured = net.favoured === (lose ? "lose" : "win");
+  const branchName = lane.curve?.twin ?? (lose ? "Closed door" : "Open door");
   return (
     <Bubble
       id={lane.id}
       tone={lose ? "bad" : "good"}
-      label={lane.label}
-      title={lose ? "The closed door" : "The open door"}
-      lines={[lose ? `Shaped like ${lane.curve?.twin ?? "the twins that stopped"}: it stops around month ${lane.endMonth}.` : `Shaped like ${lane.curve?.twin ?? "the survivors"}: it keeps running.`]}
-    />
+      label={favoured ? `${data.sample ? "Sample" : "Current"} path · ${branchName}` : lane.label}
+      title={favoured ? branchName : `Possible path · ${branchName}`}
+      lines={favoured ? [] : [lose ? "In this scenario the track ends." : "In this scenario the startup keeps operating."]}
+    >
+      <Trajectory net={net} data={data} showSummary={false} />
+    </Bubble>
   );
 }

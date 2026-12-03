@@ -178,8 +178,19 @@ export function Conductor({ startupId }: { startupId: string }) {
       <button className="conductor-button btn btn-dark" onClick={() => {
         if (!open) followLatest.current = true;
         setOpen(!open);
-      }} aria-expanded={open}>
-        {open ? "Close" : "Ask the Conductor"}
+      }} aria-expanded={open} aria-label={open ? "Close the Conductor" : "Ask the Conductor"} title={open ? "Close" : "Ask the Conductor"}>
+        {open ? <span aria-hidden="true">✕</span> : (
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#f2a03d" d="M5 47c1-9 8-14 19-14s18 5 19 14Z" />
+            <path fill="#f3e6c8" d="M13 17h22v7c0 8-5 13-11 13s-11-5-11-13Z" />
+            <path fill="#6f79b8" d="m7 12 4-7q13-6 26 0l4 7-5 6H12Z" />
+            <path fill="#191c1f" d="M11 15h26q-2 7-15 6l-10-2Z" />
+            <path fill="#f6c453" d="m24 5 4 2-1 5-3 2-3-2-1-5Z" />
+            <g fill="#2b3150"><circle cx="19" cy="25" r="1.4"/><circle cx="29" cy="25" r="1.4"/></g>
+            <path fill="none" stroke="#755647" strokeWidth="1.6" strokeLinecap="round" d="M21 30q3 3 6 0" />
+            <path fill="#2b3150" d="m20 36 4 2 4-2-4 10Z" />
+          </svg>
+        )}
       </button>
     </div>
   );

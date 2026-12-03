@@ -9,21 +9,17 @@ import { useDoors } from "./Doors";
 import { Deals } from "./founder/Deals";
 import { Investors } from "./founder/Investors";
 import { Launch } from "./founder/Launch";
-import { Research } from "./founder/Research";
 import { Traction } from "./founder/Traction";
-import { Watch } from "./founder/Watch";
 import { eur, Toasts, useEventStream, useLive, useToasts, type LiveEvent } from "./kit";
 import { call, go, useSession, type Session } from "./session";
 import "./shell.css";
 
 export const FOUNDER_TABS = [
   { id: "story", label: "Story" },
-  { id: "research", label: "Research" },
   { id: "launch", label: "Launch" },
   { id: "traction", label: "Traction" },
   { id: "investors", label: "Investors" },
   { id: "deals", label: "Deals" },
-  { id: "watch", label: "Watch" },
 ] as const;
 type Tab = (typeof FOUNDER_TABS)[number]["id"];
 
@@ -33,7 +29,12 @@ const NARRATED = new Set(["sale", "threshold_crossed", "intro_requested", "match
 /** The founder's side: agents first (after login), then the platform, with the 3D story as its first tab. */
 export function StartupApp({ session, withAgents, tab }: { session: Session; withAgents: boolean; tab: string }) {
   const [stage, setStage] = useState<"agents" | "world">(withAgents ? "agents" : "world");
-  const active: Tab = (FOUNDER_TABS.find((t) => t.id === tab)?.id ?? "story") as Tab;
+  const active: Tab = tab === "watch" ? "launch" : FOUNDER_TABS.find((t) => t.id === tab)?.id ?? "story";
+
+  useEffect(() => {
+    if (tab === "watch") history.replaceState(null, "", "#/app/launch");
+    if (tab === "research") history.replaceState(null, "", "#/app/story");
+  }, [tab]);
 
   useEventStream((e) => void narrate(e));
 
@@ -52,12 +53,10 @@ export function StartupApp({ session, withAgents, tab }: { session: Session; wit
     <div className="sd shell">
       <TopBar session={session} active={active} />
       {active === "story" && <StoryTab id={session.id} />}
-      {active === "research" && <Research id={session.id} />}
       {active === "launch" && <Launch id={session.id} />}
       {active === "traction" && <Traction id={session.id} />}
       {active === "investors" && <Investors id={session.id} />}
       {active === "deals" && <Deals id={session.id} />}
-      {active === "watch" && <Watch id={session.id} />}
       <Conductor startupId={session.id} />
       <Toasts />
     </div>
@@ -109,7 +108,7 @@ function StoryTab({ id }: { id: string }) {
     );
   }, [id, version]);
   const net = useMemo(
-    () => data && buildNetwork({ curves: data.curves, ourMonth: data.compare?.ourMonth ?? 0, closestTwin: data.compare?.closestTwin ?? null, growthPct: data.growthPct, whyNow: data.whyNow }),
+    () => data && buildNetwork({ curves: data.curves, receipts: data.receipts, comparison: data.compare, ourMonth: data.compare?.ourMonth ?? 0, closestTwin: data.compare?.closestTwin ?? null, growthPct: data.growthPct, whyNow: data.whyNow }),
     [data],
   );
   if (error) return <p className="shell-error">{error}</p>;

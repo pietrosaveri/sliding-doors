@@ -1,10 +1,11 @@
 import { Canvas } from "@react-three/fiber";
-import { Suspense, useEffect } from "react";
-import { killerLabel } from "../lib/labels";
+import { Suspense, useEffect, useState } from "react";
 import type { StoryData } from "./data";
 import type { Network } from "./layout";
 import { useScene } from "../app/Conductor";
-import { useBubbles, useClock } from "./scene/Bubble";
+import { BubblePanelTarget, useBubbles, useClock } from "./scene/Bubble";
+import { Trajectory } from "./Trajectory";
+import { CompanyDetails, CompanyList } from "./CompanyDetails";
 import { Bubbles } from "./scene/Bubbles";
 import { scroll, StoryScene } from "./scene/StoryScene";
 import { CHAPTERS, CHAPTER_START, type ChapterId } from "./timeline";
@@ -18,10 +19,19 @@ export function StoryView({ data, net }: { data: StoryData; net: Network }) {
   useEffect(() => {
     const onScroll = () => void (scroll.target = window.scrollY / window.innerHeight);
     onScroll();
+    scroll.current = scroll.target;
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+  const [detailSlot, setDetailSlot] = useState<HTMLDivElement | null>(null);
+  const chapter = useClock((s) => s.chapter);
   const close = useBubbles((s) => s.close);
+  const open = useBubbles((s) => s.open);
+  const companies = data.dossier?.research.twins ?? [];
+  const selected = companies.find((t) => open === `company:${t.name}` ||
+    (!data.sample && (open === `twin:${t.name}` || open === `stop:${t.name}`)));
+  useEffect(() => { detailSlot?.parentElement?.scrollTo(0, 0); }, [open, detailSlot]);
+  useEffect(() => close, [close]);
   useSceneCommands(data);
 
   return (
@@ -32,18 +42,23 @@ export function StoryView({ data, net }: { data: StoryData; net: Network }) {
             <StoryScene net={net} data={data} />
           </Suspense>
         </Canvas>
-        <Bubbles data={data} net={net} />
-        <ChapterChips />
+        <BubblePanelTarget.Provider value={selected ? null : detailSlot}>
+          <Bubbles data={data} net={net} />
+        </BubblePanelTarget.Provider>
+        <aside className="chapter-card" aria-label="Story information">
+          <div className="story-selection" ref={setDetailSlot}>
+            {selected && data.dossier && <CompanyDetails key={selected.name} twin={selected} dossier={data.dossier} startupId={data.startupId} proximityBasis={data.sample ? undefined : net.lanes.find((l) => l.id === `twin:${selected.name}`)?.proximityBasis} />}
+          </div>
+          <div className="chapter-summary">{copy(chapter, data, net)}
+            {data.dossier && <CompanyList companies={companies} startupId={data.startupId} sample={data.sample} />}
+          </div>
+        </aside>
         <MonthCounter ourMonth={net.ourMonth} />
         {data.sample && <span className="story-sample">{data.sampleReason}</span>}
       </div>
       <div className="story-chapters">
         {CHAPTERS.map((c) => (
-          <section key={c.id} id={`chapter-${c.id}`} className="chapter" style={{ height: `${c.vh}vh` }}>
-            <div className="chapter-pin">
-              <div className="chapter-card">{copy(c.id, data, net)}</div>
-            </div>
-          </section>
+          <section key={c.id} id={`chapter-${c.id}`} className="chapter" style={{ height: `${c.vh}vh` }} />
         ))}
       </div>
     </div>
@@ -52,20 +67,6 @@ export function StoryView({ data, net }: { data: StoryData; net: Network }) {
 
 export function scrollToChapter(id: ChapterId) {
   window.scrollTo({ top: CHAPTER_START[id] * window.innerHeight + 2, behavior: "smooth" });
-}
-
-/** The story's chapters, following the scroll (click to jump). */
-function ChapterChips() {
-  const chapter = useClock((s) => s.chapter);
-  return (
-    <nav className="story-chips" aria-label="Chapters">
-      {CHAPTERS.map((c) => (
-        <button key={c.id} className={chapter === c.id ? "on" : ""} onClick={() => scrollToChapter(c.id)}>
-          {c.tab}
-        </button>
-      ))}
-    </nav>
-  );
 }
 
 /** The Conductor moves the story: a twin, a signal, back to the start. */
@@ -121,7 +122,7 @@ function copy(id: ChapterId, d: StoryData, net: Network) {
         <>
           <span className="badge">Scout · twins</span>
           <h2>You're not the first.</h2>
-          <p>{twins.length} startups had this idea. Same station, different doors.</p>
+          <p>{twins.length} startups appear on these tracks. Select one to see what happened.</p>
         </>
       );
     case "time":
@@ -130,8 +131,7 @@ function copy(id: ChapterId, d: StoryData, net: Network) {
           <span className="badge">Scout · Time Machine</span>
           <h2>Watch what happened.</h2>
           <p>
-            Each line is rebuilt from the twin's own website over the years. {dead.length} of {twins.length} stopped
-            {d.killers[0] ? `: ${killerLabel(d.killers[0].category).toLowerCase()} was the most common reason.` : "."}
+            Follow each startup through its recorded history. {dead.length} of the {twins.length} tracks reach a stop.
           </p>
         </>
       );
@@ -146,12 +146,6 @@ function copy(id: ChapterId, d: StoryData, net: Network) {
         </>
       );
     case "doors":
-      return (
-        <>
-          <span className="badge">Two doors</span>
-          <h2>Where you go next.</h2>
-          <p>{net.favoured === "win" ? "The evidence points to the open door." : net.favoured === "lose" ? "Today the evidence points to the closed one. The signals say what to change." : "The evidence is split: it's your call."}</p>
-        </>
-      );
+      return <Trajectory net={net} data={d} />;
   }
 }

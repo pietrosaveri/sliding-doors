@@ -1,11 +1,10 @@
 .conductor {
   position: fixed;
-  left: 50%;
-  bottom: 20px;
-  transform: translateX(-50%);
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 70;
   display: grid;
-  justify-items: center;
+  justify-items: end;
   gap: 10px;
   width: min(560px, calc(100vw - 32px));
   pointer-events: none;
@@ -96,3 +95,12 @@
   border-radius: var(--r-full);
   font: 400 15px var(--text);
 }
+
+.conductor .conductor-button {
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+}
+.conductor-button svg { width: 42px; height: 42px; }

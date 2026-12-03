@@ -453,7 +453,7 @@ function StartupStory({ startupId }: { startupId: string }) {
     loadStory(startupId).then(setData, (e: Error) => setError(e.message));
   }, [startupId]);
   const net = useMemo(
-    () => data && buildNetwork({ curves: data.curves, ourMonth: data.compare?.ourMonth ?? 0, closestTwin: data.compare?.closestTwin ?? null, growthPct: data.growthPct, whyNow: data.whyNow }),
+    () => data && buildNetwork({ curves: data.curves, receipts: data.receipts, comparison: data.compare, ourMonth: data.compare?.ourMonth ?? 0, closestTwin: data.compare?.closestTwin ?? null, growthPct: data.growthPct, whyNow: data.whyNow }),
     [data],
   );
   if (error) return <p className="shell-error">{error}</p>;
