@@ -228,7 +228,7 @@ Modify the existing "ticket" (keep its outline, notches, perforation, "Border", 
    - "Header": "SLIDING DOORS RAILWAY", text height 0.065 m, centred in the main area at Y = +0.255, with a small train-front icon on its left (rounded rectangle with two windows and two round lights, 0.07 m tall), part of the same mesh.
    - "Subline": "ADMIT ONE INVESTOR", text height 0.032 m, at Y = +0.195, centred in the main area.
    - "Guarantee": "ANSWER GUARANTEED WITHIN 7 DAYS", text height 0.030 m, at Y = -0.205, centred in the main area.
-   - "FinePrint": "REVENUE SHARE · NOT A LOAN · PAID WITH CREEM", text height 0.022 m, at Y = -0.255, centred in the main area.
+   - "FinePrint": "REVENUE SHARE · PAID WITH CREEM", text height 0.022 m, at Y = -0.255, centred in the main area.
    - "Serial": "Nº 000271", text height 0.030 m, on the stub at X = +0.53, Y = +0.27, left-aligned (the punch hole at (0.60, 0.20) stays where it is).
    - "Barcode": on the stub, 16 vertical bars of varied widths (0.004–0.012 m) between X = +0.49 and +0.71, Y from -0.29 to -0.16, material "Ink".
 3. Nothing may overlap "Face" or "StubFace": the app writes text there.
@@ -240,7 +240,7 @@ Keep the ticket under 6000 triangles: if the text is too heavy, use a simpler fo
 ```text
 Duplicate the finished "ticket" (with all its children) into a new root empty "ticket_invite", placed 3 m to the right of "ticket". It is the same ticket, issued by the startup instead of the investor.
 - Give its paper a NEW material "PaperInvite", pale blue #DCE7F3 (do not change the "Paper" material of the original ticket).
-- Replace its "Subline" text with "STARTUP INVITATION · ADMIT ONE INVESTOR" (same height, 0.032 m, same position).
+- Replace its "Subline" text with "STARTUP INVITATION" (same height, 0.032 m, same position).
 - Everything else is identical (Header, Guarantee, FinePrint, Serial, Barcode, Border, Face, StubFace, Punch, same material names). Child objects will get ".001" suffixes in Blender: that is fine, the app matches child names by prefix. Material names must stay exact (except the new "PaperInvite").
 Render ticket_invite_top.png and ticket_invite_iso.png.
 ```

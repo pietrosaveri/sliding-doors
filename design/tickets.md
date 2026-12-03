@@ -59,11 +59,11 @@ after BOARDED: deal opened ──▶ FUNDED (pledged amount; capital confirmed b
 
 - **One model, two directions.**
   - Cream paper, subline `ADMIT ONE INVESTOR`: issued by the investor.
-  - Pale blue paper, subline `STARTUP INVITATION · ADMIT ONE INVESTOR`: issued by the startup.
+  - Pale blue paper, subline `STARTUP INVITATION`: issued by the startup.
 - **Printed on every ticket (part of the model):**
   - the `SLIDING DOORS RAILWAY` header;
   - the guarantee line `ANSWER GUARANTEED WITHIN 7 DAYS`;
-  - the fine print `REVENUE SHARE · NOT A LOAN · PAID WITH CREEM`;
+  - the fine print `REVENUE SHARE · PAID WITH CREEM`;
   - a serial number and barcode on the stub.
 - **Written by the app** on the blank `Face` / `StubFace`:
   - FROM, TO (startup codename until boarded), CLASS (plan), FARE (what was used: earned / allowance / 10 credits), DATE, VALID UNTIL;
