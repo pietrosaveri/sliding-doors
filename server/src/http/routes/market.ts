@@ -1,5 +1,6 @@
 import type { Hono, Context } from "hono";
 import { z } from "zod/v4";
+import { MarketIntelligence } from "../../agents/market.js";
 import { KILLER_CATEGORIES, type WhyNowVerdict } from "../../agents/scout.js";
 import { MonitorLimitError, type WatchedKiller } from "../../agents/monitors.js";
 import type { AppDeps } from "../app.js";
@@ -13,8 +14,9 @@ const Indicators = z.object({ indicators: z.array(z.object({
 })).min(1).max(12) }).strict();
 
 /** Matteo's market routes: cached reads; paid work only on explicit POST. */
-export function register(app: Hono, deps: Deps): void {
+export function register(app: Hono, deps: Deps): MarketIntelligence {
   const { store } = deps;
+  const market = new MarketIntelligence(store, deps.select ?? null);
   const watch = () => { if (!deps.killerWatch) throw new HttpError(503, "Keenable Monitors need KEENABLE_API_KEY"); return deps.killerWatch; };
 
   app.get("/api/startups/:id/watch", (c) => {
@@ -37,6 +39,20 @@ export function register(app: Hono, deps: Deps): void {
   app.delete("/api/startups/:id/watch", async (c) => c.json({ deleted: await watch().unwatch(requireStartup(store, c.req.param("id")).id) }));
   app.post("/api/startups/:id/watch/trigger", async (c) => c.json({ triggered: await watch().triggerAll(requireStartup(store, c.req.param("id")).id) }));
 
+  app.get("/api/investors/:id/real-deals", (c) => {
+    requireInvestorRecord(c.req.param("id"), deps);
+    return c.json(market.cached(c.req.param("id"), FundName.optional().parse(c.req.query("fund"))));
+  });
+  app.post("/api/investors/:id/real-deals/refresh", async (c) => {
+    requireInvestorRecord(c.req.param("id"), deps);
+    requireSelect(deps.select);
+    const input = await optionalJson(c);
+    const body = z.object({ fund: FundName.optional() }).strict().parse(input === undefined ? {} : input);
+    market.refresh(c.req.param("id"), body.fund);
+    return c.json({ ok: true }, 202);
+  });
+
+  return market;
 }
 
 function assertVisible(c: Context, id: string, deps: Deps): void {

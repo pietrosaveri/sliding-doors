@@ -248,3 +248,4 @@ Priority: **P0** = correctness/privacy fixes before a shared demo; **P1** = inte
 ### Matteo · Market intelligence readiness (X3–X5)
 
 - [x] **X3 implementation:** `GET /startups/:id/watch`, manual or why-now indicators, checkpointed create/delete/update, pagination, persistent push/pull deduplication, poll error reporting and per-monitor trigger cooldown. An observation does not automatically turn a risk verdict red. **Pending operational step:** start the final case's monitors after the dataset decision.
+- [x] **X4 implementation:** fund deal boards are cache-only; explicit background refresh shares one SELECT per in-flight fund, preserves the last good cache on failure and emits ready/failed events. Focus comparison is a documented whole-phrase heuristic over the 10 most recent sourced companies; it is not semantic proof of a fund's mandate. Caches use existing settings (investor-level data cannot use startup-keyed research).

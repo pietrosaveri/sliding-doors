@@ -63,7 +63,59 @@ describe("Matteo market intelligence", () => {
     query = vi.fn(async () => ({ text: "", rows: [deal()] }));
     api = rebuild();
   });
-  afterEach(async () => { db.close(); });
+  afterEach(async () => { await api.market.whenIdle(); db.close(); });
+
+  it("GET deal boards is instant/cache-only even without a key", async () => {
+    api = rebuild(false);
+    const response = await call(`/investors/${investor.id}/real-deals`);
+    expect(await response.json()).toMatchObject({ fund: investor.name, deals: [], refreshedAt: null, status: "idle", focus: { stated: ["Digital health"], actual: [], lastDealAt: null } });
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("returns 202 during a deferred SELECT, coalesces refreshes and emits completion", async () => {
+    let finish!: (data: { text: string; rows: Record<string, string>[] }) => void;
+    query.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    for (let i = 0; i < 2; i++) expect((await call(`/investors/${investor.id}/real-deals/refresh`, viewer(), "POST")).status).toBe(202);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect((await (await call(`/investors/${investor.id}/real-deals`)).json()).status).toBe("refreshing");
+    finish({ text: "", rows: [deal("A"), deal("B", "fintech", "2026-08")] });
+    await api.market.whenIdle();
+    const cached = await (await call(`/investors/${investor.id}/real-deals`)).json();
+    expect(cached).toMatchObject({ status: "ready", focus: { lastDealAt: "2026-09" } });
+    expect(cached.focus.drift).toContain("1 of 2");
+    expect(store.listEvents().filter((e) => e.type === "real_deals_ready")).toHaveLength(1);
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains good cached data on failure and permits an explicit retry", async () => {
+    api.market.refresh(investor.id); await api.market.whenIdle();
+    const first = api.market.cached(investor.id);
+    query.mockRejectedValueOnce(new Error("private provider credential should not leak"));
+    api.market.refresh(investor.id); await api.market.whenIdle();
+    expect(api.market.cached(investor.id)).toMatchObject({ deals: first.deals, refreshedAt: first.refreshedAt, status: "failed" });
+    expect(JSON.stringify(api.market.cached(investor.id))).not.toContain("credential");
+    api.market.refresh(investor.id); await api.market.whenIdle();
+    expect(api.market.cached(investor.id).status).toBe("ready");
+  });
+
+  it("shares a fund cache while comparing each investor's own thesis", async () => {
+    const second = store.addInvestor({ name: investor.name, thesis: { sectors: ["Fintech"] }, creemStoreId: "sto_second" });
+    api.market.refresh(investor.id); api.market.refresh(second.id); await api.market.whenIdle();
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(api.market.cached(investor.id).focus.drift).toContain("1 of 1");
+    expect(api.market.cached(second.id).focus.drift).toContain("0 of 1");
+    expect(store.listEvents().filter((e) => e.type === "real_deals_ready").map((e) => e.investorId).sort()).toEqual([investor.id, second.id].sort());
+  });
+
+  it("cleans sources/deduplicates companies and does not infer a sector from a substring", async () => {
+    query.mockResolvedValueOnce({ text: "", rows: [deal("A", "retail"), deal("A Inc.", "retail", "2026-08"), { ...deal("Unsafe"), source: "javascript:alert(1)" }] });
+    api.market.refresh(investor.id); await api.market.whenIdle();
+    expect(api.market.cached(investor.id).deals).toHaveLength(1);
+    expect(sectorMatches("AI", "paid retail")).toBe(false);
+    expect(sourceUrl("https://user:password@example.com")).toBeNull();
+    expect((await call(`/investors/${investor.id}/real-deals/refresh`, founder(), "POST")).status).toBe(403);
+    expect((await call(`/investors/${investor.id}/real-deals/refresh`, viewer(), "POST", { fund: "" })).status).toBe(400);
+  });
 
   it("starts manual killer indicators, caches reads, updates queries and strips secrets", async () => {
     const path = `/startups/${startup.id}/watch`;

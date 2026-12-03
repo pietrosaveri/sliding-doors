@@ -262,16 +262,15 @@ Secrets are never returned. `signals` keeps the newest 200 observations; `error`
 
 **[live] `GET /investors/:id/tickets`** → `(Ticket & { codename: string })[]`
 
-**[live] `GET /investors/:id/real-deals?fund=<name>`** → `{ company, sector, round, announced, source }[]`. Note: Today this runs a live SELECT (20 s–1.5 min). Will change to the cached shape below.
-**[planned] `GET /investors/:id/real-deals`** (Matteo) → served from cache, instant:
+**[live] `GET /investors/:id/real-deals?fund=<name>`** → served from cache, instant. **UI migration:** this now returns the agreed object below, replacing the former array; GET never starts SELECT. `fund` defaults to the investor's name (a query override reads that fund's cache only).
 ```json
-{ "fund": "Aurora Angels", "refreshedAt": 1764756000000,
+{ "fund": "Aurora Angels", "refreshedAt": 1764756000000, "status": "ready", "error": null,
   "deals": [ { "company": "...", "sector": "digital health", "round": "seed", "announced": "2026-09", "source": "https://..." } ],
   "focus": { "stated": ["Digital health"], "actual": [ { "sector": "digital health", "count": 6 }, { "sector": "fintech", "count": 2 } ],
-             "lastDealAt": "2026-09", "drift": "Mostly invests as stated; 2 of the last 10 deals are fintech." } }
+             "lastDealAt": "2026-09", "drift": "6 of 8 recent sourced deals match the stated sectors; 2 differ and 0 have unknown sector." } }
 ```
-`deals: []` and `refreshedAt: null` before the first refresh.
-**[planned] `POST /investors/:id/real-deals/refresh`** (Matteo) → `202 { ok: true }` · event `real_deals_ready`
+`deals: []`, `refreshedAt: null`, `status: "idle"` before the first refresh. Status is `idle | refreshing | ready | failed`. A failed/interrupted refresh retains the last good deals/date and exposes a generic error. Focus compares at most the 10 latest sourced, deduplicated companies with the calling investor's stated sectors, using whole-phrase matching; it is a heuristic, not semantic thesis verification. Missing dates/sectors remain unknown.
+**[live] `POST /investors/:id/real-deals/refresh`** body `{ fund?: string }` (or no body) → `202 { ok: true }` immediately. Owner-investor only with actor-aware requests; simultaneous refreshes for the same fund share a single SELECT and notify every requesting investor. Success emits `real_deals_ready`; failure emits `real_deals_failed`. A later explicit POST retries. No key → `503`. The fund-level cache uses existing SQLite settings because research rows require a startup; no schema migration.
 
 **[planned] `GET /startups/:id/twin-investors`** (Matteo) → F16, ranked:
 ```json
@@ -395,7 +394,8 @@ The UI should ignore event types it doesn't know.
 | [live] `research_done` | `{ jobId, status: "done" \| "failed", error }` | startup | Refetch `/startups/:id` |
 | [live] `history_progress` | `{ twin, done, total, snapshots?, skipped?, error? }` | startup | Progress per twin |
 | [live] `backtest_step` / `backtest_done` | same as `research_step` / `research_done` | — | Backtest progress |
-| [planned] `real_deals_ready` (Matteo) | `{ fund, deals: number }` | investor | Departure board updates |
+| [live] `real_deals_ready` | `{ fund, deals: number }` | investor | Departure board updates |
+| [live] `real_deals_failed` | `{ fund, error }` (generic error) | investor | Keep previous board; offer retry |
 | [planned] `new_fund` (Matteo) | `{ fund, size, focus, url, matchedStartupIds }` | — | New station being built |
 
 **Refetch rule.** After `sale`, `traction_updated`, `threshold_crossed`, `matched`, `intro_*`, `deal_*`, `split_payout` or `demo_reset`, refetch `GET /startups/:id` and the current investor's `GET /investors/:id/feed`. Events carry enough to animate right away; the refetch brings the full state.

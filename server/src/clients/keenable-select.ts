@@ -19,6 +19,7 @@ export interface SelectResult {
 
 export class KeenableSelect {
   private client: Client | null = null;
+  private connecting: Promise<Client> | null = null;
 
   constructor(private readonly apiKey: string) {}
 
@@ -27,9 +28,11 @@ export class KeenableSelect {
    * preview and a result-set id; we then page through that set (up to maxRows).
    */
   async query(sql: string, maxRows = 300): Promise<SelectResult> {
+    if (!Number.isInteger(maxRows) || maxRows < 1 || maxRows > 1000) throw new Error("SELECT row limit must be between 1 and 1000");
     const text = await this.call(sql);
     const preview = parsePreview(text);
-    if (!preview) return { text, rows: parseRows(text) };
+    if (!preview) return { text, rows: parseRows(text).slice(0, maxRows) };
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(preview.resultSetId)) throw new Error("Invalid SELECT result-set identifier");
     const rows: Record<string, string>[] = [];
     for (let offset = 0; offset < Math.min(preview.totalRows, maxRows); offset += PAGE) {
       const page = parseRows(await this.call(`SELECT * FROM ${preview.resultSetId} LIMIT ${PAGE} OFFSET ${offset}`));
@@ -51,16 +54,25 @@ export class KeenableSelect {
   }
 
   async close(): Promise<void> {
+    await this.connecting?.catch(() => undefined);
     await this.client?.close();
     this.client = null;
   }
 
   private async connect(): Promise<Client> {
     if (this.client) return this.client;
-    const client = new Client({ name: "sliding-doors", version: "0.1.0" });
-    await client.connect(new StreamableHTTPClientTransport(new URL(SELECT_URL), { requestInit: { headers: { "X-API-Key": this.apiKey } } }));
-    this.client = client;
-    return client;
+    if (!this.connecting) this.connecting = (async () => {
+      const client = new Client({ name: "sliding-doors", version: "0.1.0" });
+      try {
+        await client.connect(new StreamableHTTPClientTransport(new URL(SELECT_URL), { requestInit: { headers: { "X-API-Key": this.apiKey } } }));
+        this.client = client;
+        return client;
+      } catch (error) {
+        await client.close().catch(() => undefined);
+        throw error;
+      }
+    })().finally(() => { this.connecting = null; });
+    return this.connecting;
   }
 }
 

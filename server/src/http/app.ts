@@ -18,10 +18,10 @@ import { Watcher } from "../agents/watcher.js";
 import type { KillerWatch } from "../agents/monitors.js";
 import { CREDITS_PER_PACK, InsufficientCreditsError, UnauthorizedError, type AgentDesk } from "../agents/agent-desk.js";
 import { verifyCreemSignature } from "../clients/creem.js";
-import { fundDealsQuery, type KeenableSelect } from "../clients/keenable-select.js";
+import type { KeenableSelect } from "../clients/keenable-select.js";
 import type { AppEvent, Startup, Store } from "../store.js";
 import { JobRunner } from "../jobs.js";
-import { HttpError, requireSelect, requireStartup } from "./helpers.js";
+import { HttpError, requireStartup } from "./helpers.js";
 import { registerResearchRoutes } from "./routes/research.js";
 import { claudeConductorFromEnv, registerVoiceRoutes } from "./routes/voice.js";
 import { register as registerMarketRoutes } from "./routes/market.js";
@@ -150,7 +150,7 @@ export function createApp(deps: AppDeps) {
 
   // ---------- killer watch (Keenable Monitors) ----------
 
-  registerMarketRoutes(app, deps);
+  const market = registerMarketRoutes(app, deps);
 
   app.post("/api/webhooks/keenable/:startupId", async (c) => {
     const startup = requireStartup(store, c.req.param("startupId"));
@@ -186,14 +186,6 @@ export function createApp(deps: AppDeps) {
           return { status: m.status, check: m.check, profile: matchmaker.profileFor(investorId, m.startupId), ticket: ticket && { ...ticket, value: ticketValue(ticket.stamps) } };
         }),
     );
-  });
-
-  /** What the fund actually invested in recently (Keenable SELECT), to compare with its stated thesis. */
-  app.get("/api/investors/:id/real-deals", async (c) => {
-    const investor = store.getInvestor(c.req.param("id"));
-    if (!investor) throw new HttpError(404, "Unknown investor");
-    const fund = c.req.query("fund") ?? investor.name;
-    return c.json((await requireSelect(deps.select).query(fundDealsQuery(fund))).rows);
   });
 
   /**
@@ -344,7 +336,7 @@ export function createApp(deps: AppDeps) {
     });
   });
 
-  return { app, watcher, matchmaker, dealmaker, jobs };
+  return { app, watcher, matchmaker, dealmaker, jobs, market };
 }
 
 // ---------- inputs ----------
