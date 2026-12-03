@@ -7,6 +7,46 @@
  */
 const BASE_URL = "https://api.keenable.ai";
 const APP_TITLE = "sliding-doors";
+/** Keenable's limit: 10 requests a second, shared by every key in the organization. */
+export const KEENABLE_MAX_PER_SECOND = 10;
+
+/**
+ * Sliding-window limiter: at most `max` calls start in any `windowMs`. A caller
+ * over the limit waits for the oldest call to leave the window.
+ */
+export class RateLimiter {
+  private readonly starts: number[] = [];
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly max: number,
+    private readonly windowMs = 1000,
+    private readonly now: () => number = Date.now,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  ) {}
+
+  /** Resolves when the caller may send a request. Callers are served in order. */
+  acquire(): Promise<void> {
+    const turn = this.queue.then(() => this.waitForSlot());
+    this.queue = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async waitForSlot(): Promise<void> {
+    for (;;) {
+      const t = this.now();
+      while (this.starts.length > 0 && this.starts[0]! <= t - this.windowMs) this.starts.shift();
+      if (this.starts.length < this.max) {
+        this.starts.push(t);
+        return;
+      }
+      await this.sleep(this.starts[0]! + this.windowMs - t);
+    }
+  }
+}
+
+/** One limiter per process: the server uses a single organization key. */
+const sharedLimiter = new RateLimiter(KEENABLE_MAX_PER_SECOND);
 
 export interface SearchResult {
   title: string;
@@ -69,6 +109,7 @@ export class KeenableClient {
   constructor(
     private readonly apiKey?: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly limiter: RateLimiter = sharedLimiter,
   ) {}
 
   get hasKey(): boolean {
@@ -142,8 +183,8 @@ export class KeenableClient {
   }
 
   /**
-   * Keenable limits an organization to 10 requests a second. Research fires
-   * many searches at once, so a 429 waits as long as Keenable says (Retry-After,
+   * Keenable limits an organization to 10 requests a second. Every attempt
+   * waits for the shared limiter first; if a 429 still comes back, it waits as long as Keenable says (Retry-After,
    * else 1 s, plus jitter) and retries, up to 4 times.
    */
   private async request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
@@ -158,6 +199,7 @@ export class KeenableClient {
   }
 
   private async requestOnce<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+    await this.limiter.acquire();
     const res = await this.fetchImpl(BASE_URL + path, {
       method,
       headers: {
