@@ -1,13 +1,12 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { host } from "./kit";
 import { useSession } from "./session";
 import "./conductor.css";
 
 /**
- * The Conductor: ask a question by voice or text; the answer streams back as
- * captions with grounded sources, spoken by the browser, and moves the scene
- * (POST /voice/turn, Server-Sent Events). Founders only for now.
+ * The Conductor streams answers to written questions, with grounded sources and scene commands.
+ * Uses Server-Sent Events from POST /voice/turn. Founders only for now.
  */
 export type SceneCommand =
   | { type: "focus_twin"; twin: string }
@@ -26,51 +25,60 @@ export const useScene = create<{ command: SceneCommand | null; n: number; send: 
   send: (command) => set({ command, n: get().n + 1 }),
 }));
 
-/** Spoken output, on or off for the whole app. */
-export const useVoice = create<{ on: boolean; toggle: () => void }>((set, get) => ({ on: false, toggle: () => set({ on: !get().on }) }));
-
-export function speak(text: string) {
-  if (!useVoice.getState().on || !("speechSynthesis" in window)) return;
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = "en-GB";
-  window.speechSynthesis.speak(u);
-}
-
-interface Segment {
-  say: string;
-}
 interface Source {
   url: string;
   quote: string;
   capturedAt: string | null;
 }
 
+interface Turn {
+  id: number;
+  question: string;
+  segments: string[];
+  sources: Source[];
+  status: string | null;
+  error: string | null;
+  pending: boolean;
+}
+
+const QUESTION_LIMIT = 500;
+
 export function Conductor({ startupId }: { startupId: string }) {
   const session = useSession((s) => s.session);
-  const voice = useVoice();
   const send = useScene((s) => s.send);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
-  const [segments, setSegments] = useState<Segment[]>([]);
-  const [sources, setSources] = useState<Source[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [listening, setListening] = useState(false);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const busy = turns.at(-1)?.pending ?? false;
   const conversation = useRef<string | undefined>(undefined);
+  const nextTurn = useRef(0);
+  const sending = useRef(false);
+  const transcript = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
 
-  async function ask(question: string) {
-    if (!question.trim()) return;
-    setBusy(true);
-    setError(null);
-    setSegments([]);
-    setSources([]);
-    setStatus("Thinking…");
+  useEffect(() => {
+    const log = transcript.current;
+    if (log && followLatest.current) log.scrollTop = log.scrollHeight;
+  }, [open, turns]);
+
+  async function ask() {
+    const question = text.trim().slice(0, QUESTION_LIMIT);
+    if (sending.current || !question) return;
+    sending.current = true;
+    followLatest.current = true;
+    const id = nextTurn.current++;
+    setText("");
+    setTurns((history) => [...history, { id, question, segments: [], sources: [], status: "Thinking…", error: null, pending: true }]);
+
+    function updateTurn(update: (turn: Turn) => Partial<Turn>) {
+      setTurns((history) => history.map((turn) => turn.id === id ? { ...turn, ...update(turn) } : turn));
+    }
+
     try {
       const res = await fetch("/api/voice/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(session ? { "X-Actor": `founder:${session.id}` } : {}) },
-        body: JSON.stringify({ startupId, text: question.slice(0, 500), conversationId: conversation.current }),
+        body: JSON.stringify({ startupId, text: question, conversationId: conversation.current }),
       });
       if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({ error: res.statusText }))).error ?? res.statusText);
       const reader = res.body.getReader();
@@ -84,18 +92,18 @@ export function Conductor({ startupId }: { startupId: string }) {
         while ((cut = buffer.indexOf("\n\n")) >= 0) {
           const block = buffer.slice(0, cut);
           buffer = buffer.slice(cut + 2);
-          handle(block);
+          handle(block, updateTurn);
         }
       }
     } catch (e) {
-      setError((e as Error).message);
+      updateTurn(() => ({ error: (e as Error).message }));
     } finally {
-      setBusy(false);
-      setStatus(null);
+      sending.current = false;
+      updateTurn(() => ({ pending: false, status: null }));
     }
   }
 
-  function handle(block: string) {
+  function handle(block: string, updateTurn: (update: (turn: Turn) => Partial<Turn>) => void) {
     const event = /^event: (.*)$/m.exec(block)?.[1];
     const data = block
       .split("\n")
@@ -106,95 +114,73 @@ export function Conductor({ startupId }: { startupId: string }) {
     const d = JSON.parse(data) as Record<string, unknown>;
     const type = (d.type as string) ?? event;
     if (type === "status") {
-      setStatus(String(d.text));
-      speak(String(d.text));
+      updateTurn(() => ({ status: String(d.text) }));
     } else if (type === "segment") {
       for (const c of (d.scene as SceneCommand[]) ?? []) send(c);
-      setSegments((s) => [...s, { say: String(d.say) }]);
-      setStatus(null);
-      speak(String(d.say));
+      updateTurn((turn) => ({ segments: [...turn.segments, String(d.say)], status: null }));
     } else if (type === "source") {
-      setSources((s) => [...s, d as unknown as Source]);
+      updateTurn((turn) => ({ sources: [...turn.sources, d as unknown as Source] }));
     } else if (type === "done") {
       conversation.current = String(d.conversationId);
     } else if (type === "error") {
-      setError(String(d.error));
+      updateTurn(() => ({ error: String(d.error) }));
       conversation.current = undefined;
     }
-  }
-
-  function listen() {
-    const Rec = (window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec }).SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => SpeechRec }).webkitSpeechRecognition;
-    if (!Rec) {
-      setError("This browser can't listen: type your question.");
-      return;
-    }
-    const rec = new Rec();
-    rec.lang = "en-GB";
-    rec.onresult = (e) => {
-      const said = e.results[0]?.[0]?.transcript ?? "";
-      setText(said);
-      void ask(said);
-    };
-    rec.onend = () => setListening(false);
-    setListening(true);
-    rec.start();
   }
 
   return (
     <div className={`conductor ${open ? "open" : ""}`}>
       {open && (
         <div className="conductor-panel" role="dialog" aria-label="Ask the Conductor">
-          <div className="conductor-head">
-            <b>The Conductor</b>
-            <button className={`chip ${voice.on ? "on" : ""}`} onClick={voice.toggle}>
-              Voice {voice.on ? "on" : "off"}
-            </button>
+          <b className="conductor-title">The Conductor</b>
+          <div
+            className="conductor-transcript"
+            role="log"
+            aria-label="Conversation"
+            ref={transcript}
+            onScroll={({ currentTarget: log }) => {
+              followLatest.current = log.scrollHeight - log.clientHeight - log.scrollTop <= 16;
+            }}
+          >
+            {!turns.length && <p className="muted">Ask about your twins, what changed, or what to do next. Answers quote their sources.</p>}
+            {turns.map((turn) => (
+              <div key={turn.id} className="conductor-turn">
+                <p className="conductor-question">{turn.question}</p>
+                {turn.status && <p className="conductor-status">{turn.status}</p>}
+                {turn.segments.map((line, i) => <p key={i} className="conductor-say">{line}</p>)}
+                {turn.sources.length > 0 && (
+                  <div className="conductor-sources">
+                    {turn.sources.map((source, i) => (
+                      <a key={i} href={source.url} target="_blank" rel="noreferrer" title={`“${source.quote}”`}>
+                        {host(source.url)}
+                      </a>
+                    ))}
+                  </div>
+                )}
+                {turn.error && <p className="action-error" role="alert">{turn.error}</p>}
+              </div>
+            ))}
           </div>
-          {!segments.length && !busy && !error && <p className="muted">Ask about your twins, what changed, or what to do next. Answers quote their sources.</p>}
-          {status && <p className="conductor-status">{status}</p>}
-          {segments.map((s, i) => (
-            <p key={i} className="conductor-say">
-              {s.say}
-            </p>
-          ))}
-          {sources.length > 0 && (
-            <div className="conductor-sources">
-              {sources.map((s, i) => (
-                <a key={i} href={s.url} target="_blank" rel="noreferrer" title={`“${s.quote}”`}>
-                  {host(s.url)}
-                </a>
-              ))}
-            </div>
-          )}
-          {error && <p className="action-error">{error}</p>}
           <form
             className="conductor-ask"
             onSubmit={(e) => {
               e.preventDefault();
-              void ask(text);
+              void ask();
             }}
           >
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Who tried this before us?" disabled={busy} />
-            <button type="button" className={`btn btn-soft btn-sm ${listening ? "listening" : ""}`} onClick={listen} disabled={busy} aria-label="Speak">
-              {listening ? "Listening…" : "Speak"}
-            </button>
+            <input value={text} onChange={(e) => setText(e.target.value)} aria-label="Your question" placeholder="Got a train of thought?" maxLength={QUESTION_LIMIT} />
             <button className="btn btn-dark btn-sm" disabled={busy || !text.trim()}>
               Ask
             </button>
           </form>
         </div>
       )}
-      <button className="conductor-button btn btn-dark" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+      <button className="conductor-button btn btn-dark" onClick={() => {
+        if (!open) followLatest.current = true;
+        setOpen(!open);
+      }} aria-expanded={open}>
         {open ? "Close" : "Ask the Conductor"}
       </button>
     </div>
   );
-}
-
-interface SpeechRec {
-  lang: string;
-  onresult: (e: { results: { [i: number]: { [j: number]: { transcript: string } } } }) => void;
-  onend: () => void;
-  start: () => void;
 }

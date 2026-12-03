@@ -3,7 +3,7 @@ import { loadStory, type StoryData } from "../story/data";
 import { buildNetwork } from "../story/layout";
 import { StoryView } from "../story/StoryView";
 import { AgentRun } from "./AgentRun";
-import { Conductor, speak, useScene } from "./Conductor";
+import { Conductor, useScene } from "./Conductor";
 import { useDoors } from "./Doors";
 import { Deals } from "./founder/Deals";
 import { Investors } from "./founder/Investors";
@@ -71,7 +71,6 @@ async function narrate(e: LiveEvent) {
     const line = await call<{ say: string } | null>("/voice/narrate", { body: { eventId: e.id } }).catch(() => null);
     if (line?.say) {
       push({ title: line.say, tone: e.type === "sale" ? "sale" : "info" });
-      speak(line.say);
       return;
     }
   }
