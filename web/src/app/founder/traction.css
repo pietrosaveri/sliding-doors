@@ -1,0 +1,232 @@
+/* Traction: headline numbers, revenue chart, forecast, test sale. */
+
+.kpis {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.kpi-hero {
+  display: grid;
+  gap: 14px;
+  align-content: center;
+  padding: 32px 36px;
+  border-radius: var(--r-xl);
+  background: var(--slate);
+  color: var(--on-slate);
+  position: relative;
+  overflow: hidden;
+}
+.kpi-hero .kpi-label {
+  color: var(--on-slate-mute);
+}
+.kpi-big {
+  font: 500 72px/1 var(--display);
+  letter-spacing: -0.03em;
+  color: var(--primary);
+}
+.kpi-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  position: relative;
+  z-index: 1;
+}
+.kpi-side {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.kpi {
+  display: grid;
+  gap: 10px;
+  align-content: space-between;
+  padding: 20px 22px;
+  border-radius: var(--r-lg);
+  background: var(--surface-soft);
+}
+.kpi-label {
+  font: 600 12px/1.2 var(--text);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.kpi-value {
+  font: 500 34px/1 var(--display);
+  letter-spacing: -0.01em;
+}
+.kpi-bad .kpi-value {
+  color: var(--red);
+}
+/* Forecast */
+.forecast-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.forecast-callout {
+  margin: 0;
+  padding: 14px 18px;
+  border-radius: var(--r-md);
+  background: var(--periwinkle-soft);
+  color: #3b4266;
+}
+.scenarios {
+  display: grid;
+  gap: 12px;
+}
+.scenario {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 1.6fr);
+  gap: 12px 28px;
+  align-items: center;
+  padding: 22px 24px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.scenario-who {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.scenario-who h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.scenario-who h3::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--c);
+  flex: none;
+}
+.scenario-who h3 {
+  font: 500 22px/1.2 var(--display);
+}
+.scenario-rate {
+  font: 600 14px var(--text);
+}
+.scenario-rate.down {
+  color: var(--red);
+}
+.scenario-rate.up {
+  color: #22764a;
+}
+.scenario-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 0;
+  border-radius: var(--r-md);
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+.scenario-steps > div {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  position: relative;
+}
+.scenario-steps > div + div {
+  border-left: 1px solid var(--hairline);
+}
+.scenario-steps b {
+  font: 500 24px/1 var(--display);
+}
+.scenario-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 14px;
+  color: var(--mute);
+}
+
+/* Make a sale */
+.sale {
+  display: grid;
+  gap: 16px;
+  padding: 24px;
+  border-radius: var(--r-xl);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.tier-pick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+.tier-opt {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  grid-template-areas:
+    "r name"
+    "r price";
+  gap: 2px 12px;
+  align-items: center;
+  text-align: left;
+  padding: 16px 18px;
+  border-radius: var(--r-lg);
+  border: 2px solid var(--hairline);
+  background: var(--surface);
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+  transition:
+    border-color 0.2s,
+    background 0.2s,
+    transform 0.2s;
+}
+.tier-opt:hover {
+  border-color: var(--faint);
+}
+.tier-opt.on {
+  border-color: var(--primary);
+  background: #fff8ee;
+}
+.tier-opt:focus-visible {
+  outline: 3px solid var(--periwinkle);
+  outline-offset: 2px;
+}
+.tier-opt-radio {
+  grid-area: r;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--faint);
+  transition:
+    border 0.2s,
+    box-shadow 0.2s;
+}
+.tier-opt.on .tier-opt-radio {
+  border: 6px solid var(--primary);
+}
+.tier-opt-name {
+  grid-area: name;
+  font: 600 16px var(--text);
+}
+.tier-opt-price {
+  grid-area: price;
+  font: 500 20px var(--display);
+}
+.tier-opt-price small {
+  font: 400 13px var(--text);
+  color: var(--stone);
+}
+.sale-go {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 860px) {
+  .kpis,
+  .scenario {
+    grid-template-columns: 1fr;
+  }
+  .kpi-big {
+    font-size: 52px;
+  }
+}

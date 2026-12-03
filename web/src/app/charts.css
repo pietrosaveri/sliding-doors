@@ -1,0 +1,175 @@
+.chart {
+  position: relative;
+  width: 100%;
+}
+.chart svg {
+  display: block;
+  overflow: visible;
+}
+.chart-grid {
+  stroke: var(--hairline);
+  stroke-dasharray: 3 4;
+}
+.chart-base {
+  stroke: var(--faint);
+}
+.chart-axis {
+  font: 500 12px var(--text);
+  fill: var(--stone);
+}
+.chart-axis.strong {
+  fill: var(--ink);
+  font-weight: 700;
+}
+.chart-hit {
+  fill: transparent;
+}
+.chart-empty {
+  stroke: var(--faint);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+/* Bars grow from the axis once the section is revealed. */
+.chart-bar {
+  fill: var(--periwinkle-soft);
+  transform-box: fill-box;
+  transform-origin: bottom;
+  transform: scaleY(0);
+  transition:
+    transform 0.9s cubic-bezier(0.22, 1, 0.36, 1),
+    fill 0.2s;
+}
+.chart-bar.now {
+  fill: var(--primary);
+}
+.chart-bar.hover {
+  fill: var(--primary-deep);
+}
+.reveal.in .chart-bar {
+  transform: scaleY(1);
+}
+
+/* Solid lines draw themselves; dashed ones (estimates) wipe in left to right. */
+.chart-line,
+.chart-line-dash {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.chart-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 1.2s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.reveal.in .chart-line {
+  stroke-dashoffset: 0;
+}
+.chart-line-dash {
+  stroke-dasharray: 7 7;
+  clip-path: inset(-12px 100% -12px -12px);
+  transition: clip-path 1.3s cubic-bezier(0.65, 0, 0.35, 1);
+}
+.reveal.in .chart-line-dash {
+  clip-path: inset(-12px -12px -12px -12px);
+}
+.chart-dot {
+  stroke: var(--surface);
+  stroke-width: 2;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.3s,
+    r 0.15s;
+}
+.reveal.in .chart-dot {
+  opacity: 1;
+}
+.chart-marker {
+  opacity: 0;
+  transition: opacity 0.5s;
+}
+.reveal.in .chart-marker {
+  opacity: 1;
+}
+.chart-marker line {
+  stroke-width: 1.5;
+  stroke-dasharray: 2 4;
+}
+.chart-marker text {
+  font: 600 11px var(--text);
+}
+.chart-marker.tone-bad line {
+  stroke: var(--red);
+}
+.chart-marker.tone-bad text {
+  fill: #a42f2f;
+}
+.chart-marker.tone-info line {
+  stroke: var(--periwinkle);
+}
+.chart-marker.tone-info text {
+  fill: #3b4266;
+}
+.chart-now line {
+  stroke: var(--ink);
+  stroke-width: 1;
+  opacity: 0.25;
+}
+
+.chart-tip {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  background: var(--slate);
+  color: var(--on-slate);
+  border-radius: var(--r-sm);
+  padding: 8px 12px;
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+  white-space: nowrap;
+  z-index: 2;
+}
+.chart-tip span {
+  color: var(--on-slate-mute);
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  font: 600 13px var(--text);
+  color: var(--charcoal);
+}
+.chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.chart-legend i {
+  display: inline-block;
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.chart-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  padding: 22px 24px 14px;
+  display: grid;
+  gap: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart-bar,
+  .chart-line,
+  .chart-line-dash,
+  .chart-dot,
+  .chart-marker {
+    transition: none;
+  }
+}

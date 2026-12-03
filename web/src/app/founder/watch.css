@@ -1,0 +1,143 @@
+/* Watch: a signal board of watched causes, the news it found, new funds. */
+
+.board {
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+.board-head {
+  padding: 16px 24px;
+  background: var(--slate);
+  color: var(--on-slate-mute);
+  font-size: 14px;
+}
+.board-head b {
+  color: var(--primary);
+  font: 500 22px var(--display);
+}
+.board-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.board-rows li {
+  display: grid;
+  grid-template-columns: 18px minmax(180px, 1fr) minmax(0, 1.6fr) 120px;
+  gap: 20px;
+  align-items: center;
+  padding: 16px 24px;
+}
+.board-rows li + li {
+  border-top: 1px solid var(--hairline);
+}
+.board-light {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--faint);
+  transition:
+    background 0.4s,
+    box-shadow 0.4s;
+}
+/* The lights come on, one by one, when the board is on screen: only the ones with news. */
+.board.in .has-news .board-light {
+  background: var(--primary);
+  box-shadow: 0 0 0 5px rgb(242 160 61 / 22%);
+}
+.board-cause {
+  display: grid;
+  gap: 2px;
+}
+.board-cause b {
+  font: 600 16px var(--text);
+}
+.board-query {
+  font-size: 14px;
+  color: var(--mute);
+  line-height: 1.45;
+}
+.board-state {
+  justify-self: end;
+}
+
+/* News, newest first, on a dated line */
+.news {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+.news li {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.news time {
+  padding-top: 24px;
+  font: 600 13px var(--text);
+  color: var(--mute);
+}
+.news-link {
+  font: 600 14px var(--text);
+  color: var(--ink);
+}
+
+/* Funds */
+.funds {
+  display: grid;
+  gap: 12px;
+}
+.fund {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(0, 2fr);
+  gap: 24px;
+  padding: 20px 24px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.fund-who {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  align-content: start;
+}
+.fund-who h3 {
+  font: 500 20px/1.2 var(--display);
+}
+.fund-what {
+  display: grid;
+  gap: 10px;
+}
+.fund-what p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--charcoal);
+}
+
+@media (max-width: 860px) {
+  .board-rows li {
+    grid-template-columns: 18px 1fr;
+  }
+  .board-query,
+  .board-state {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .news li,
+  .fund {
+    grid-template-columns: 1fr;
+  }
+  .news time {
+    padding-top: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-light {
+    transition: none;
+  }
+}

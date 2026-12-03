@@ -1,0 +1,264 @@
+/* Deals: the route to a deal, the repayment, the split between investors. */
+
+.deal-note {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  max-width: 760px;
+}
+.deal-note p,
+.deal-wait {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--charcoal);
+}
+.deal-wait {
+  color: var(--stone);
+}
+.who-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.offer {
+  max-width: 760px;
+}
+
+/* How a sale is split */
+.split-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.4fr);
+  gap: 16px;
+  align-items: center;
+  max-width: 860px;
+}
+.split-flow > i {
+  font-style: normal;
+  font-size: 26px;
+  color: var(--stone);
+}
+.split-out {
+  display: grid;
+  gap: 10px;
+}
+.split-box {
+  display: grid;
+  gap: 4px;
+  padding: 16px 18px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.split-box.ours {
+  background: var(--surface-soft);
+  border-color: var(--surface-soft);
+}
+.split-box b {
+  font: 600 16px var(--text);
+}
+.split-box span {
+  font-size: 14px;
+  color: var(--mute);
+  line-height: 1.45;
+}
+
+/* An active deal */
+.deal-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 32px;
+  padding: 30px 34px;
+  border-radius: var(--r-xl);
+  background: var(--slate);
+  color: var(--on-slate);
+}
+.deal-terms {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-content: center;
+}
+.deal-terms > div {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.deal-terms span,
+.deal-repaid-head > span {
+  font: 600 11px/1 var(--text);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--on-slate-mute);
+}
+.deal-terms b {
+  font: 500 30px/1.1 var(--display);
+}
+.deal-terms small,
+.deal-left {
+  font-size: 13px;
+  color: var(--on-slate-mute);
+}
+.deal-repaid {
+  display: grid;
+  gap: 12px;
+  align-content: center;
+}
+.deal-repaid-head {
+  display: grid;
+  gap: 8px;
+}
+.deal-repaid-head b {
+  font: 500 44px/1 var(--display);
+  color: var(--primary);
+}
+.deal-repaid-head small {
+  font: 400 16px var(--text);
+  color: var(--on-slate-mute);
+}
+.deal-bar {
+  height: 14px;
+  border-radius: 7px;
+  background: var(--slate-elevated);
+  overflow: hidden;
+}
+.deal-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 7px;
+  background: var(--primary);
+  transition: width 1.2s cubic-bezier(0.22, 1, 0.36, 1) 0.2s;
+}
+.deal-bar.thin {
+  height: 8px;
+  background: var(--surface-soft);
+}
+
+.recipients {
+  display: grid;
+  gap: 10px;
+}
+.recipient {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.3fr) minmax(200px, 1fr);
+  gap: 24px;
+  align-items: center;
+  padding: 18px 22px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+}
+.recipient-who {
+  display: grid;
+  gap: 2px;
+}
+.recipient-who h3 {
+  font: 500 19px/1.2 var(--display);
+}
+.recipient-paid {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--mute);
+}
+.recipient-paid b {
+  color: var(--ink);
+  font-size: 16px;
+}
+.recipient-capital {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* Tranches as stations on a line */
+.tranche-line {
+  position: relative;
+  padding-top: 4px;
+}
+.tranche-track {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  top: 21px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--hairline);
+}
+.tranche-track i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--green);
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 1s cubic-bezier(0.22, 1, 0.36, 1) 0.2s;
+}
+.tranche-line.in .tranche-track i {
+  transform: scaleX(var(--p));
+}
+.tranche-stops {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.tranche-stops li {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.tranche-stops li:last-child {
+  justify-items: end;
+  text-align: right;
+}
+.tranche-stops li:not(:first-child):not(:last-child) {
+  justify-items: center;
+  text-align: center;
+}
+.tranche-dot {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 15px var(--text);
+  background: var(--surface);
+  border: 3px solid var(--hairline);
+  color: var(--stone);
+}
+.tranche-stops li.on .tranche-dot {
+  background: var(--green);
+  border-color: var(--surface);
+  color: var(--on-slate);
+}
+.tranche-stops b {
+  font: 500 24px/1 var(--display);
+}
+
+@media (max-width: 860px) {
+  .deal-hero,
+  .recipient,
+  .split-flow {
+    grid-template-columns: 1fr;
+  }
+  .split-flow > i {
+    transform: rotate(90deg);
+    justify-self: start;
+  }
+  .recipient-capital {
+    justify-content: flex-start;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deal-bar i,
+  .tranche-track i {
+    transition: none;
+  }
+}

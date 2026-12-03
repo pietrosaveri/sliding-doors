@@ -1,0 +1,41 @@
+/* The 3D ticket and the writing on its blank faces (text scales with the ticket: cqw). */
+.ticket3d {
+  position: relative;
+  width: 100%;
+  container-type: inline-size;
+  color: #4a3428;
+}
+.ticket3d > div:first-child {
+  position: absolute !important;
+  inset: 0;
+}
+.ticket3d-face,
+.ticket3d-stub {
+  position: absolute;
+  display: grid;
+  align-content: center;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.ticket3d.landed .ticket3d-face,
+.ticket3d.landed .ticket3d-stub {
+  opacity: 1;
+}
+/* The blank faces run under the printed border's notches: keep the writing clear of them. */
+.ticket3d-face {
+  padding: 1.4cqw 2.4cqw 1.4cqw 6.5cqw;
+  gap: 1.2cqw;
+}
+.ticket3d-stub {
+  justify-items: center;
+  text-align: center;
+  gap: 1.4cqw;
+  padding: 1cqw 4cqw 1cqw 1cqw;
+}
+.ticket3d small {
+  font: 600 1.5cqw/1 var(--text);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #8a7a62;
+}

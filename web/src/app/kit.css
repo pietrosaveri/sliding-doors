@@ -53,10 +53,10 @@
 .grid {
   display: grid;
   gap: 16px;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
 }
 .grid-wide {
-  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
 }
 .tile {
   background: var(--surface);
@@ -92,7 +92,7 @@
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 12px;
 }
 .stat {
@@ -442,4 +442,149 @@
 .tranche-amount {
   font: 500 26px/1 var(--display);
   color: var(--ink);
+}
+
+/* ---------------------------------------------------------------- entrance
+   The page title enters once on load. Sections don't fade in: motion on scroll
+   is kept for what shows data (charts draw, counts run, meters and the route fill). */
+.page-head {
+  animation: rise 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-head { animation: none; }
+}
+
+/* ---------------------------------------------------------------- route */
+.gtm-route {
+  --p: 0;
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 56px;
+}
+.gtm-route::before,
+.gtm-route::after {
+  content: "";
+  position: absolute;
+  left: 21px;
+  top: 22px;
+  bottom: 22px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--hairline);
+}
+.gtm-route::after {
+  background: var(--primary);
+  transform-origin: top;
+  transform: scaleY(var(--p));
+}
+.route-stop {
+  position: relative;
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  gap: 28px;
+  align-items: start;
+}
+.stop-dot {
+  position: relative;
+  z-index: 1;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 18px var(--display);
+  background: var(--surface);
+  color: var(--stone);
+  border: 3px solid var(--hairline);
+  transition:
+    background 0.4s,
+    color 0.4s,
+    border-color 0.4s,
+    transform 0.5s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.route-stop.in .stop-dot {
+  background: var(--primary);
+  border-color: var(--surface);
+  color: var(--ink);
+  transform: scale(1.08);
+  box-shadow: 0 0 0 6px rgb(242 160 61 / 18%);
+}
+.route-stop.in.is-next .stop-dot {
+  background: var(--surface);
+  border-color: var(--hairline);
+  color: var(--stone);
+  transform: none;
+  box-shadow: none;
+}
+.route-stop.in.is-done .stop-dot {
+  background: var(--green);
+  color: var(--on-slate);
+  box-shadow: 0 0 0 6px rgb(63 166 107 / 16%);
+}
+.route-stop.is-next .stop-title {
+  color: var(--stone);
+}
+.stop-body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding-top: 8px;
+  opacity: 0;
+  transform: translateX(28px);
+  transition:
+    opacity 0.6s ease,
+    transform 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.route-stop.in .stop-body {
+  opacity: 1;
+  transform: none;
+}
+.stop-kicker {
+  font: 600 12px/1 var(--text);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--primary-deep);
+}
+.stop-title {
+  font: 500 28px/1.15 var(--display);
+  letter-spacing: -0.01em;
+}
+.route-stop.in .stagger > * {
+  opacity: 1;
+  transform: none;
+}
+.route-stop .stagger > * {
+  opacity: 0;
+  transform: translateY(16px);
+  transition:
+    opacity 0.5s ease,
+    transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.route-stop.in .stagger > *:nth-child(1) { transition-delay: 0.2s; }
+.route-stop.in .stagger > *:nth-child(2) { transition-delay: 0.3s; }
+.route-stop.in .stagger > *:nth-child(3) { transition-delay: 0.4s; }
+.route-stop.in .stagger > *:nth-child(4) { transition-delay: 0.5s; }
+.route-stop.in .stagger > *:nth-child(5) { transition-delay: 0.6s; }
+.route-stop.in .stagger > *:nth-child(n + 6) { transition-delay: 0.7s; }
+@media (prefers-reduced-motion: reduce) {
+  .gtm-route::after { transform: none; }
+  .stop-body,
+  .route-stop .stagger > * {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+@media (max-width: 640px) {
+  .route-stop { grid-template-columns: 46px 1fr; gap: 16px; }
+  .stop-title { font-size: 22px; }
 }

@@ -179,9 +179,47 @@ export function Page({ title, lead, actions, children }: { title: string; lead?:
   );
 }
 
-export function Section({ title, note, actions, children }: { title: string; note?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+/**
+ * Adds `in` to the element the first time it scrolls into view, once. CSS
+ * (`.reveal`) turns that into a staggered fade-and-rise of its children, and
+ * charts inside use it to draw themselves.
+ */
+export function useReveal<T extends HTMLElement>() {
+  // A callback ref: the element may only appear after its data loads.
+  const [el, ref] = useState<T | null>(null);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!el || shown) return;
+    if (typeof IntersectionObserver === "undefined") return setShown(true);
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setShown(true);
+          io.disconnect();
+        }
+      },
+      { threshold: 0.08, rootMargin: "0px 0px -8% 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [el, shown]);
+  return { ref, shown, className: `reveal${shown ? " in" : ""}` };
+}
+
+/** A block that fades in when scrolled to (for content outside a Section). */
+export function Reveal({ children, className = "" }: { children: ReactNode; className?: string }) {
+  const r = useReveal<HTMLDivElement>();
   return (
-    <section className="section">
+    <div ref={r.ref} className={`${r.className} ${className}`}>
+      {children}
+    </div>
+  );
+}
+
+export function Section({ title, note, actions, children }: { title: string; note?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  const r = useReveal<HTMLElement>();
+  return (
+    <section ref={r.ref} className={`section ${r.className}`}>
       <div className="section-head">
         <div>
           <h2>{title}</h2>
@@ -251,6 +289,10 @@ export function ErrorNote({ error }: { error: string | null }) {
 export const eur = (cents: number | null | undefined, currency = "EUR") =>
   cents == null ? "–" : new Intl.NumberFormat("en", { style: "currency", currency, maximumFractionDigits: cents % 100 === 0 ? 0 : 2 }).format(cents / 100);
 
+/** Axis-sized money: €1.2K, €40, €0. */
+export const eurShort = (cents: number, currency = "EUR") =>
+  new Intl.NumberFormat("en", { style: "currency", currency, notation: "compact", maximumFractionDigits: cents >= 100000 ? 1 : 0 }).format(cents / 100);
+
 export const pct = (v: number | null | undefined, digits = 1) => (v == null ? "–" : `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`);
 
 export function fmtDate(d: string | number | null | undefined, withTime = false): string {
@@ -303,3 +345,78 @@ export const RISK: Record<string, { label: string; tone: PillTone }> = {
   medium: { label: "Medium risk", tone: "warn" },
   high: { label: "High risk", tone: "bad" },
 };
+
+// ---------------------------------------------------------------- motion
+
+/** A number that counts up from 0 the first time it scrolls into view. */
+export function CountUp({ value, format = (n: number) => String(Math.round(n)), ms = 1100 }: { value: number; format?: (n: number) => string; ms?: number }) {
+  const r = useReveal<HTMLSpanElement>();
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    if (!r.shown) return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return setShown(value);
+    let raf = 0;
+    const t0 = performance.now();
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / ms);
+      setShown(value * (1 - (1 - k) ** 3));
+      if (k < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [r.shown, value, ms]);
+  return (
+    <span ref={r.ref} className="countup">
+      {format(shown)}
+    </span>
+  );
+}
+
+/**
+ * A vertical route of stops: the track fills as the page scrolls past it, and
+ * each stop lights up and slides in when it reaches the middle of the screen.
+ */
+export function Route({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let raf = 0;
+    const update = () => {
+      raf = 0;
+      const box = el.getBoundingClientRect();
+      const mid = window.innerHeight * 0.6;
+      const p = Math.max(0, Math.min(1, (mid - box.top) / Math.max(1, box.height)));
+      el.style.setProperty("--p", p.toFixed(3));
+    };
+    const onScroll = () => (raf ||= requestAnimationFrame(update));
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+  return (
+    <ol className="gtm-route" ref={ref}>
+      {children}
+    </ol>
+  );
+}
+
+/** One stop of a Route. `state` marks progress through it: a done stop shows a tick, a next one stays unlit. */
+export function Stop({ n, title, kicker, state, children }: { n: number; title: string; kicker?: string; state?: "done" | "now" | "next"; children: ReactNode }) {
+  const r = useReveal<HTMLLIElement>();
+  return (
+    <li ref={r.ref} className={`route-stop ${r.shown ? "in" : ""} ${state ? `is-${state}` : ""}`}>
+      <span className="stop-dot">{state === "done" ? "✓" : n}</span>
+      <div className="stop-body">
+        {kicker && <span className="stop-kicker">{kicker}</span>}
+        <h3 className="stop-title">{title}</h3>
+        {children}
+      </div>
+    </li>
+  );
+}

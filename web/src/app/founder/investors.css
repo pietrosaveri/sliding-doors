@@ -1,0 +1,160 @@
+/* Investors: the wallet as the 3D ticket, and the ranked list of who fits. */
+
+.wallet {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(240px, 1fr);
+  gap: 32px;
+  align-items: center;
+}
+.wallet-left {
+  font: 600 7.5cqw/1 var(--display);
+  letter-spacing: -0.02em;
+}
+.wallet-left em {
+  font: 500 2.6cqw var(--text);
+  font-style: normal;
+  color: #8a7a62;
+}
+.wallet-renew {
+  font: 600 1.9cqw/1.2 var(--text);
+}
+.wallet-stub {
+  display: grid;
+  gap: 0.6cqw;
+  justify-items: center;
+}
+.wallet-stub b {
+  font: 600 3.4cqw/1 var(--display);
+}
+.wallet-side {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.wallet-facts {
+  margin: 0 0 4px;
+  display: grid;
+  gap: 10px;
+}
+.wallet-facts dt {
+  font: 600 12px/1 var(--text);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.wallet-facts dd {
+  margin: 4px 0 0;
+  font-size: 15px;
+  color: var(--charcoal);
+}
+
+/* Who fits */
+.fits {
+  display: grid;
+  gap: 12px;
+}
+.fit {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.1fr) minmax(220px, 1.2fr) minmax(200px, 0.8fr);
+  gap: 24px;
+  align-items: start;
+  padding: 22px 24px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  transition:
+    box-shadow 0.25s,
+    border-color 0.25s;
+}
+.fit:hover {
+  border-color: var(--faint);
+  box-shadow: 0 14px 34px -24px rgb(25 28 31 / 35%);
+}
+.fit-who {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.fit-who h3 {
+  font: 500 21px/1.2 var(--display);
+  margin-bottom: 8px;
+}
+.fit-avatar {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #3b4266;
+  color: #f2c14e;
+  font: 600 14px var(--text);
+}
+.fit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fit-chips span {
+  padding: 4px 10px;
+  border-radius: var(--r-full);
+  background: var(--surface-soft);
+  font: 600 12px var(--text);
+  color: var(--charcoal);
+}
+.fit-score {
+  display: grid;
+  gap: 10px;
+}
+.fit-meter {
+  display: flex;
+  gap: 4px;
+}
+.fit-meter i {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-soft);
+  position: relative;
+  overflow: hidden;
+}
+.fit-meter i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #3fa66b;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  transition-delay: inherit;
+}
+.reveal.in .fit-meter i.on::after {
+  transform: scaleX(1);
+}
+.fit:not(.is-fit) .fit-meter i::after {
+  background: var(--primary);
+}
+.fit-count {
+  font-size: 14px;
+  color: var(--mute);
+}
+.fit-count b {
+  color: var(--ink);
+}
+.fit-act {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+@media (max-width: 900px) {
+  .wallet,
+  .fit {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fit-meter i::after {
+    transition: none;
+  }
+}
