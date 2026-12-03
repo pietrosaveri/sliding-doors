@@ -49,8 +49,9 @@ The local `.data/app.db` holds the Seizury Diary **test** seed (CREEM test store
 | 5 | **B11** · Growth curves + us vs twins | `GET /startups/:id/curves` and `/compare` (shapes in the contract), estimates distinguishable from verified revenue | needs history |
 | 6 | **B12** · Backtest | `GET /api/backtests`, inputs restricted to what was knowable at the past date | last |
 | — | **B06** (Claude + Keenable search, point-in-time search and Time Machine part) | Run and date the live checks; record results in PLAN.md | early, ~30 min |
+| 7 | **V1** · The Conductor (voice narrator), backend | `POST /api/voice/turn` (Claude tool loop, answers as SSE: segments with scene commands + grounded sources) and `POST /api/voice/narrate` (fixed lines for live events). Founders only until B02. Design: [_docs/voice-conductor.md](_docs/voice-conductor.md) | **Built 3 Dec**, offline tests + live run. UI part is the UI team's (§5.3 of the doc) |
 
-Owns: `src/agents/scout.ts`, `launcher.ts`, `llm.ts`, `src/clients/keenable.ts`, new `src/agents/curves.ts`, `backtest.ts`, `src/jobs.ts`, `src/http/routes/research.ts`, `scripts/prepare.ts`, `scripts/seed-demo.ts`.
+Owns: `src/agents/scout.ts`, `launcher.ts`, `llm.ts`, `src/clients/keenable.ts`, new `src/agents/curves.ts`, `backtest.ts`, `src/jobs.ts`, `src/http/routes/research.ts`, `scripts/prepare.ts`, `scripts/seed-demo.ts`, `src/agents/conductor.ts`, `src/agents/narration.ts`, `src/http/routes/voice.ts`.
 
 ---
 
@@ -96,7 +97,7 @@ Owns: `src/agents/watcher.ts`, `dealmaker.ts`, `matchmaker.ts`, `agent-desk.ts`,
 
 | File | Owner |
 |---|---|
-| `scout.ts`, `launcher.ts`, `llm.ts`, `research.ts` (pipeline), `clients/keenable.ts`, `curves.ts`, `backtest.ts`, `jobs.ts`, `routes/research.ts`, `scripts/prepare.ts`, `scripts/seed-demo.ts` | Pietro |
+| `scout.ts`, `launcher.ts`, `llm.ts`, `research.ts` (pipeline), `clients/keenable.ts`, `curves.ts`, `backtest.ts`, `jobs.ts`, `routes/research.ts`, `scripts/prepare.ts`, `scripts/seed-demo.ts`, `conductor.ts`, `narration.ts`, `routes/voice.ts` | Pietro |
 | `http/auth.ts`, redaction in existing `app.ts` routes, `keenable-select.ts`, `monitors.ts`, `funds.ts`, `routes/market.ts` | Matteo |
 | `watcher.ts`, `dealmaker.ts`, `matchmaker.ts`, `agent-desk.ts`, `clients/creem*.ts`, `domain/deal.ts`, `ticket.ts`, `traction.ts`, `platform.ts`, `index.ts`, `db.ts`, `store.ts`, `test-purchase.ts`, `buy-credits.ts`, `routes/demo.ts` | Sebastiano |
 | `domain/evidence.ts`, `domain/thesis.ts` | Ask in chat before changing |

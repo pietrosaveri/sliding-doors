@@ -1,6 +1,21 @@
 # The Conductor: a voice narrator for Sliding Doors
 
-**Status:** proposal, 3 Dec 2026. Not built yet. Needs agreement from the UI team (the `web/` parts) before work starts.
+**Status:** backend v1 built on 3 Dec 2026 (`server/src/agents/conductor.ts`, `narration.ts`, `http/routes/voice.ts`), with offline tests and one live run against real Claude and Keenable. The UI part (§5.3) is not built and needs the UI team's agreement. **The exact endpoint shapes are in [API_CONTRACT.md](../API_CONTRACT.md#voice-the-conductor-pietro)**; where this design differs, the contract wins.
+
+**What v1 changed from the design below:**
+- **Fewer round trips.** A compact "board" (twins, killers, signals, traction, prices, investors, deals) is sent to Claude with the question, so most answers need one model call. Claude has 4 tools: `speak` (the answer, with scene commands per segment and sources), `get_twin_at`, `compare_with_twins`, `search_web_now`. The scene moves are part of `speak`, not separate tools.
+- **Scene commands in v1:** `focus_twin`, `highlight_signal`, `set_year`, `play_history`, `follow_train`, `open_office`, `ring_station`, `reset_camera`. Sources come as separate `source` events, not a `show_source` command. `switch_view` is left for investor mode.
+- **Not in v1:** investor mode (waits for B02), voice-confirmed intros (`confirm` event), `read_page`, Claude-written narration (all narration lines are fixed text).
+- **Limits:** at most 4 model calls and 2 web searches per turn; tools are switched off on the last call, so a turn always ends with an answer. Conversations live in memory for 30 minutes.
+- **Model:** `claude-opus-5-5` at `low` effort, with the server-side refusal fallback; change it with `CONDUCTOR_MODEL` / `CONDUCTOR_EFFORT`.
+
+**Live run, 3 Dec** (`server/test/live/conductor.live.test.ts`, made-up test data, 3 turns):
+
+| Question | First word after | What came back |
+|---|---|---|
+| "What killed TestTwin, and is that still a problem?" | 3.9 s | 2 segments (`focus_twin`, then `highlight_signal`), 3 grounded sources |
+| "What were they charging in 2021?" (follow-up) | 3.9 s | Called `get_twin_at`; `set_year 2021` + `focus_twin`; the 2021 price, with its quote |
+| "Anything in the news this week about…?" | 1.3 s filler, 6.1 s answer | `status` "Checking the web…", then a live Keenable answer with 2 grounded sources |
 
 **In one line:** a voice assistant inside the train world. You ask it things out loud, it answers out loud, and the 3D scene moves to whatever it's talking about. It also speaks up by itself when something important happens, such as a sale, an investor alert or a killer coming back.
 
@@ -219,7 +234,7 @@ If it works well, the same tool-loop code is the starting point for making Scout
 
 ## 7. Open questions
 1. ~~Does our Keenable key have `realtime` mode turned on?~~ **Yes, checked 3 Dec 2026:** `mode: "realtime"` returns 200 with results. Measured from the laptop, 5 results: realtime 0.40–0.91 s, pro 0.44–0.88 s (round trip, including network). Search is not the slow part of a spoken turn; Claude is.
-2. Which model and effort give a first spoken word under 2 s on the demo laptop?
+2. Which model and effort give a first spoken word under 2 s on the demo laptop? **Measured 3 Dec:** Opus 5.5 at `low` effort takes ~3.9 s for a board answer and ~6 s with a web search. Options: stream the first segment as soon as it's written (needs a streaming loop), a faster model via `CONDUCTOR_MODEL` (team's call: it may cost answer quality), and in the UI an instant "mm, let me see" filler on release of the mic button.
 3. Narration on by default during the demo, or only after the first sale?
 4. Language: English only for the demo?
 5. Voice: is the browser's built-in voice good enough on stage, or do we need Gradium?

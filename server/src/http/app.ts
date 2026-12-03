@@ -23,6 +23,7 @@ import type { AppEvent, Startup, Store } from "../store.js";
 import { JobRunner } from "../jobs.js";
 import { HttpError, requireResearch, requireSelect, requireStartup } from "./helpers.js";
 import { registerResearchRoutes } from "./routes/research.js";
+import { claudeConductorFromEnv, registerVoiceRoutes } from "./routes/voice.js";
 
 export interface AppDeps {
   store: Store;
@@ -124,6 +125,7 @@ export function createApp(deps: AppDeps) {
   });
 
   registerResearchRoutes(app, { store, keenable, llm, select: deps.select, creemMode: deps.creemMode, jobs, riskOf: riskFromWhyNow });
+  registerVoiceRoutes(app, { store, keenable, model: () => (llm ? claudeConductorFromEnv() : null) });
 
   // ---------- killer watch (Keenable Monitors) ----------
 

@@ -315,6 +315,35 @@ Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. 
 **[live] `GET /agent/balance`** (header `Authorization: Bearer <token>`) → `{ credits: number }`
 **[live] `POST /agent/startups`** (bearer) body `Thesis` → `{ results: { codename, sector, country, verified: true, mrr, growthPct, churnPct, activeSubscriptions }[], creditsUsed: 1 }` · event `agent_query`
 
+### Voice: the Conductor (Pietro). Design: [_docs/voice-conductor.md](_docs/voice-conductor.md)
+
+Founders only for now: `X-Actor: investor:…` → `403` until B02. No header is allowed (today's behaviour). `503` without Claude. The UI does speech-to-text and text-to-speech (browser Web Speech API); the server receives and returns text.
+
+**✅ `POST /voice/turn`** body `{ startupId, text /* 1–500 chars, what the founder said */, conversationId?, screen?: { year?: number } }` → **Server-Sent Events** on the response (read it with `fetch` + a stream reader; `EventSource` can't POST). ~4 s to the first `segment` today.
+
+| Event | Data | UI should |
+|---|---|---|
+| `status` | `{ type, text: "Checking the web…" }` | Say it as a filler line while a web search runs |
+| `segment` | `{ type, say: string, scene: SceneCommand[] }` (1–4 per turn, in order) | Run the scene commands, then speak `say` and show it as a caption |
+| `source` | `{ type, url, quote, capturedAt: string \| null }` | Show in the source card (quotes are checked against what Claude was shown; ungrounded ones never arrive) |
+| `done` | `{ type, conversationId }` | Send `conversationId` with the next question to keep the conversation |
+| `error` | `{ type, error }` | Show it; the next turn starts a fresh conversation |
+
+```ts
+type SceneCommand =
+  | { type: "focus_twin"; twin: string }          // camera to that ghost train + open its panel: select({kind:"twin", name})
+  | { type: "highlight_signal"; index: number }   // index into research.whyNow: select({kind:"signal", index})
+  | { type: "set_year"; year: number }            // animate the time slider to that year
+  | { type: "play_history" }                      // like the slider's ▶ button
+  | { type: "follow_train"; seconds: number }     // cameraIntent.followTrain
+  | { type: "open_office" }                       // select({kind:"office"})
+  | { type: "ring_station"; investorId: string }  // fx.bells
+  | { type: "reset_camera" };
+```
+Every command names something that exists (twin names, signal indexes and investor ids are checked server-side). Ignore unknown `type`s.
+
+**✅ `POST /voice/narrate`** body `{ eventId: number }` → `{ say: string, scene: SceneCommand[] }`, or `204` when the event doesn't get a line, `404` for an unknown id. Instant (fixed lines, no Claude). Call it for live events from the stream (`sale`, `threshold_crossed`, `intro_requested`, `matched`, `intro_declined`, `deal_opened`, `split_payout`, `deal_repaid`, `killer_signal`, `store_launched`, `research_done`) and queue the line; never talk over the founder's question.
+
 ---
 
 ## Live events
