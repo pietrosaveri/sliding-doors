@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 import * as z from "zod/v4";
 import { Backtester, BACKTEST_STEPS } from "../../agents/backtest.js";
 import type { RiskAssessment } from "../../domain/deal.js";
-import { buildCurves, compareWithTwins } from "../../agents/curves.js";
+import { buildCurves, compareWithTwins, type RevenueHistoryLike } from "../../agents/curves.js";
 import { Launcher, type LaunchedTier, type LaunchPlan } from "../../agents/launcher.js";
 import type { Llm } from "../../agents/llm.js";
 import { project } from "../../agents/projection.js";
@@ -90,7 +90,7 @@ export function registerResearchRoutes(app: Hono, deps: ResearchRouteDeps): void
       store.getResearch<TwinRevenue>(startup.id, "verified_revenue") ?? {},
     );
     const prices = (store.getResearch<LaunchedTier[]>(startup.id, "launched") ?? []).map((t) => t.price);
-    const comparison = compareWithTwins(store.getTraction(startup.id), curves, prices);
+    const comparison = compareWithTwins(store.getTraction(startup.id), curves, prices, new Date(), store.getResearch<Record<string, RevenueHistoryLike>>(startup.id, "revenue_history") ?? {});
     if (!comparison) throw new HttpError(409, "No sales yet: month 0 is the first month with revenue");
     return c.json(comparison);
   });

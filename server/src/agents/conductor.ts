@@ -5,7 +5,7 @@ import * as z from "zod/v4";
 import type { KeenableClient } from "../clients/keenable.js";
 import { groundEvidence, type Evidence, type RetrievedDoc } from "../domain/evidence.js";
 import type { Startup, Store } from "../store.js";
-import { buildCurves, compareWithTwins } from "./curves.js";
+import { buildCurves, compareWithTwins, type RevenueHistoryLike } from "./curves.js";
 import type { LaunchedTier, LaunchPlan } from "./launcher.js";
 import type { Killer, Twin, TwinSnapshot, WhyNowVerdict } from "./scout.js";
 
@@ -472,7 +472,7 @@ export class Conductor {
           if (!twins) return result("The twins research step hasn't run yet.");
           const curves = buildCurves(twins, this.store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {});
           const prices = (this.store.getResearch<LaunchedTier[]>(startup.id, "launched") ?? []).map((t) => t.price);
-          const comparison = compareWithTwins(this.store.getTraction(startup.id), curves, prices);
+          const comparison = compareWithTwins(this.store.getTraction(startup.id), curves, prices, new Date(), this.store.getResearch<Record<string, RevenueHistoryLike>>(startup.id, "revenue_history") ?? {});
           return result(comparison ?? "No sales yet, so there is no month 0 to compare from.");
         }
         case "search_web_now": {

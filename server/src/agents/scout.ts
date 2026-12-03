@@ -60,6 +60,8 @@ export interface Twin {
   endYear: number | null;
   similarity: string;
   evidence: Evidence[];
+  /** Values filled after the twins step from other stored research, and where from (see twin-dates.ts). */
+  filledFrom?: { startYear?: string; endYear?: string; url?: string };
 }
 
 export interface Killer {

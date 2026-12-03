@@ -145,7 +145,8 @@ export interface Comparison {
     /** The twin's latest website snapshot at or before our age (its first one if we're younger). */
     theirsAtSameMonth: CurvePoint | null;
     /** The twin's verified revenue (TrustMRR) in the same month of its life as our last completed month, or the latest month before it; null when none. */
-    theirRevenueAtSameMonth: { month: number; revenue: number; currency: string; source: string | null } | null;
+    /** Their revenue in the same month of life: verified on TrustMRR first, else from the revenue history (with its trust). */
+    theirRevenueAtSameMonth: { month: number; revenue: number; currency: string; source: string | null; trust: "verified" | "reported" | "estimated" } | null;
     stillAliveAtOurAge: boolean;
     /** Months the twin still had left at our age, when it ended. */
     monthsLeftAtOurAge: number | null;
@@ -155,7 +156,14 @@ export interface Comparison {
 }
 
 /** Returns null before our first sale: there's no month 0 to align to yet. */
-export function compareWithTwins(traction: Traction | null, curves: TwinCurves, ourPrices: number[], now = new Date()): Comparison | null {
+/** The parts of a twin's revenue history (agents/revenue-history.ts) the comparison reads. */
+export interface RevenueHistoryLike {
+  start: string | null;
+  currency: string;
+  months: { month: string; revenue: number; trust: "verified" | "reported" | "estimated"; source: string | null }[];
+}
+
+export function compareWithTwins(traction: Traction | null, curves: TwinCurves, ourPrices: number[], now = new Date(), revenueHistory: Record<string, RevenueHistoryLike> = {}): Comparison | null {
   const firstSale = traction?.series.find((p) => p.grossRevenue > 0);
   if (!firstSale) return null;
   const ourMonth = Math.max(0, monthsBetween(monthStart(new Date(firstSale.timestamp).toISOString()), now.toISOString()));
@@ -172,11 +180,19 @@ export function compareWithTwins(traction: Traction | null, curves: TwinCurves, 
     const theirs = [...site].reverse().find((p) => p.month <= ourMonth) ?? site[0] ?? null;
     const paid = [...c.points].reverse().find((p) => p.revenue !== null && p.month <= revenueMonth) ?? null;
     const theirPrice = theirs?.minPrice ?? null;
+    // Without a TrustMRR month, the revenue history gives the twin's revenue in that month of its life.
+    const history = revenueHistory[c.twin];
+    const age = Math.max(0, revenueMonth);
+    const fromHistory = history?.start ? history.months.find((m) => monthsBetween(`${history.start}-01`, `${m.month}-01`) === age) : undefined;
     return {
       twin: c.twin,
       status: c.status,
       theirsAtSameMonth: theirs,
-      theirRevenueAtSameMonth: paid ? { month: paid.month, revenue: paid.revenue!, currency: paid.revenueCurrency ?? "USD", source: paid.source } : null,
+      theirRevenueAtSameMonth: paid
+        ? { month: paid.month, revenue: paid.revenue!, currency: paid.revenueCurrency ?? "USD", source: paid.source, trust: "verified" as const }
+        : fromHistory
+          ? { month: age, revenue: fromHistory.revenue, currency: history!.currency, source: fromHistory.source, trust: fromHistory.trust }
+          : null,
       stillAliveAtOurAge: c.endMonth === null || c.endMonth > ourMonth,
       monthsLeftAtOurAge: c.endMonth === null ? null : Math.max(0, c.endMonth - ourMonth),
       priceGapPct: ourMinPrice && theirPrice ? Math.round(((ourMinPrice - theirPrice) / theirPrice) * 100) : null,

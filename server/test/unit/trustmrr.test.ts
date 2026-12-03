@@ -111,7 +111,7 @@ describe("curves with verified revenue", () => {
     const cmp = compareWithTwins(traction, young, [], new Date(Date.UTC(2027, 11, 3)))!;
     expect(cmp.ourMonth).toBe(22);
     expect(cmp.ourRevenue).toEqual({ month: 21, revenue: 100_000, currency: "EUR" });
-    expect(cmp.rows[0]!.theirRevenueAtSameMonth).toEqual({ month: 21, revenue: 60_000, currency: "USD", source: "https://trustmrr.com/startup/ai-suitup" });
+    expect(cmp.rows[0]!.theirRevenueAtSameMonth).toEqual({ month: 21, revenue: 60_000, currency: "USD", source: "https://trustmrr.com/startup/ai-suitup", trust: "verified" });
     expect(cmp.rows[0]!.theirsAtSameMonth).toBeNull();
   });
 });

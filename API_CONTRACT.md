@@ -74,7 +74,8 @@ interface Traction {
 type KillerCategory = "no_distribution_channel" | "nobody_pays" | "price" | "market_not_ready" | "regulation" | "competition" | "ran_out_of_money" | "technology" | "team";
 
 // Twin.url: null when research found no site; the history step looks it up and fills it in when the domain matches the name.
-interface Twin { name: string; url: string | null; status: "alive" | "dead" | "acquired" | "pivoted" | "unknown"; startYear: number | null; endYear: number | null; similarity: string; evidence: Evidence[] }
+interface Twin { name: string; url: string | null; status: "alive" | "dead" | "acquired" | "pivoted" | "unknown"; startYear: number | null; endYear: number | null; similarity: string; evidence: Evidence[];
+                 filledFrom?: { startYear?: string; endYear?: string; url?: string } }  // values filled by step twin_dates, and where from (e.g. "TrustMRR founding date")
 interface Killer { twin: string; category: KillerCategory; explanation: string; diedAround: string | null; evidence: Evidence[] }
 interface WhyNowVerdict {
   twin: string; category: KillerCategory; indicator: string;
@@ -200,7 +201,7 @@ For anonymous actors, research fields are also `null` when withheld by B02; this
 
 These single-step calls block until done, and each one recomputes its step. For the UI and scripts, prefer `research/run`.
 
-**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"favors"|"favors_now"|"new_factors"|"history"|"verified_revenue"|"revenue_history"|"revenue_fill"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
+**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"favors"|"favors_now"|"new_factors"|"history"|"verified_revenue"|"twin_dates"|"revenue_history"|"revenue_fill"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
 
 **[live] `GET /jobs/:jobId`** → `Job` (`404` after a server restart: jobs live in memory, results don't)
 ```json
@@ -250,6 +251,7 @@ interface TwinRevenueHistory {
 }
 ```
   Show the trust of each month (e.g. solid line for verified, dashed for estimated) and the figures' quotes on hover.
+- **[live] Research step `twin_dates`** (after `verified_revenue`, no API calls, always run): fills a twin's empty `startYear` (earliest of its TrustMRR founding date, first Time Machine capture of its site, first real revenue month), `endYear` for a dead or pivoted twin (latest stated failure date, else last Time Machine capture of its site) and `url` (TrustMRR profile), and records the source in `filledFrom`. Never overwrites a value the twins step found.
 - **[live] Research step `revenue_fill`** (after `revenue_history`, no API calls, always recomputed):
   - a twin with no revenue figure gets an estimate from the twins with data: their typical curve (median revenue at each month of age) over its own lifetime; a twin that closed runs at half that level and fades to zero by its closure. Its months are `estimated` with basis `reference_class` and no source;
   - estimated months (every basis but `payment_provider` / `reported_figure`) get the month-to-month variability measured on this market's real months: `variability.measuredSigma` is the spread of real consecutive months around their local trend (log scale); estimates get `sigma` = that spread capped at 30% (`basis: "capped"` when the cap applied; the twins mostly sell one-time purchases, which swing more than subscriptions), default 20% with fewer than 6 samples. Deterministic per twin and month; each stretch between verified totals still adds up; the smooth estimate stays in `smooth`. Verified and reported months are never changed.
@@ -264,7 +266,7 @@ interface TwinRevenueHistory {
               "stillAliveAtOurAge": true, "monthsLeftAtOurAge": 52, "priceGapPct": 0 } ] }
 ```
 - `theirsAtSameMonth` is the twin's latest **website** point at or before our month (its first one if we're younger), or `null` if it has none.
-- `ourRevenue` `{ month, revenue, currency }`: our gross revenue in our last completed month (`ourMonth − 1`); `rows[].theirRevenueAtSameMonth` `{ month, revenue, currency, source }`: the twin's verified revenue (TrustMRR, USD cents) in that same month of its life, or the latest month before it; `null` when there is none. Currencies are not converted: show both with their own symbol.
+- `ourRevenue` `{ month, revenue, currency }`: our gross revenue in our last completed month (`ourMonth − 1`); `rows[].theirRevenueAtSameMonth` `{ month, revenue, currency, source, trust }`: the twin's verified revenue (TrustMRR, USD cents) in that same month of its life, or the latest month before it (`trust: "verified"`); without one, the month at that age in its revenue history (`trust` as there: `reported` or `estimated`; month 0 when we have no completed month yet); `null` when there is none. Currencies are not converted: show both with their own symbol.
 - `priceGapPct`: our lowest launched price vs theirs at that month, in percent (`+` = we charge more); currencies aren't converted.
 - `closestTwin`: the twin with the smallest price gap; `null` when no prices compare.
 
