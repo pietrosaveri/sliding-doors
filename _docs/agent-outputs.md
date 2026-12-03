@@ -7,6 +7,7 @@ What each backend agent does, when it runs, and what it gives back, as of 3 Dec 
 | Agent | Owner | Does | Runs | Uses |
 |---|---|---|---|---|
 | [Scout](#scout) | Pietro | Twins, what killed them, whether those causes still hold, the twins' pages over time | Before the demo (minutes) | Keenable search, Time Machine, Claude |
+| [Forecast](#forecast) | Sebastiano (branch) | Our revenue for the next 12 months by analogy with the twins, weighted by what still holds today | Instantly, from stored research | none |
 | [Curves and compare](#curves-and-compare) | Pietro | The twins' growth over time; us vs the twins at the same age | Instantly, from stored data | none |
 | [Backtester](#backtester) | Pietro | Replays the method on a real company as of a past date | Before the demo (minutes) | Keenable, Claude |
 | [Launcher](#launcher) | Pietro | Price tiers learned from the twins, created as real CREEM products | Before the demo | Keenable, Claude, CREEM |
@@ -98,6 +99,36 @@ Each twin's own website as Keenable's Time Machine captured it over the years: h
 
 **Quality depends on the startup chosen:** billboards are only as good as the twins' captured pricing pages (see [possible_startups.md](possible_startups.md)).
 
+### Twins' revenue history
+
+*On the `revenue-forecast` branch, not merged yet.* Each twin's revenue month by month, from its start to its end (or today). It builds on TrustMRR (`verified_revenue`) and fills the rest from archived pages and the web.
+
+| Kind of month | Where it comes from | Trust |
+|---|---|---|
+| Payment-provider months | The twin's TrustMRR page (last 12 months) and archived copies of it in Keenable Time Machine (older months) | `verified` |
+| Verified totals (`checkpoints`) | All-time revenue on the live page and on each archived copy; the months between two totals must add up to their difference | verified |
+| Reported figures | MRR, ARR, a month's or a year's revenue published on the web, found with Keenable and read by Claude | `reported` |
+| Everything else | Interpolated between known months, scaled to the verified totals; a stretch with only a total is a flat average (`basis: "average_of_total"`) | `estimated` |
+
+A reported figure is kept only if its quote is on the retrieved page, contains the number, and names the twin (so "AI Suite" can't lend its revenue to "AI SuitUp"). When two sources put the same month far apart, the notes say so.
+
+**What a real run gives (3 Dec 2026):**
+- **AI SuitUp** (on TrustMRR via Stripe): 14 verified months (two more from an archived copy) and 5 verified totals; all months add up to its $649k all-time revenue. Before November 2025 no dated figure exists on the web, so 2023–2025 is a flat average of the verified total.
+- **Photo AI** (not on TrustMRR): 11 reported figures trace its real path: $62k a month (Jul 2023), $161k (Sep 2024), $150k (Sep 2025), $68k (Nov 2026).
+- **HeadshotPro** (not on TrustMRR): 9 reported figures, with one disagreement flagged (mid-2023).
+
+Quality depends on how much the twins' founders published: build-in-public founders give real curves, small quiet ones only verified totals.
+
+### Favors, favors now, new factors
+
+*On the `revenue-forecast` branch.* The other half of the twins' stories, and what changed since.
+
+- **Favors**: what made each twin grow, dead ones included (they grew before they died): a distribution channel that worked, customers willing to pay, a pricing model that fit, market timing, a regulatory tailwind, weak competition, an enabling technology, funding, the team. Up to 3 per twin, each with quotes.
+- **Favors now**: for each favor that is a market condition (not `funding` or `team`), the same then-vs-now check Why now does for killers: `still_available`, `weaker`, `gone` or `unclear` (forced when either side has no grounded quote).
+- **New factors**: what today's market has that none of the twins faced, from pages of the last 18 months: new killers (a new kind of competitor, a new rule, prices falling) and new favors (a new channel, cheaper technology). Each with quotes; anything already in a twin's story is left out.
+
+**Events:** `favors_found`, `favors_now_ready`, `new_factors_found`.
+
 ### Twins' investors
 
 Who funded each twin, read with Keenable SELECT from funding news; one row per twin and investor, with rounds, first seen and a source. Ranked by [Market intelligence](#market-intelligence).
@@ -121,6 +152,18 @@ Pure calculations over the stored history and our traction: no API calls, instan
 These track team size and price, **not revenue**: present them as "reported" or "estimated".
 
 ---
+
+## Forecast
+
+*On the `revenue-forecast` branch.* Our revenue for the next 12 months, by analogy with the twins (`GET /startups/:id/forecast`, `agents/forecast.ts`). It is computed, not generated: no model call, and the same research always gives the same forecast.
+
+1. **Our level**: our CREEM-verified monthly revenue now.
+2. **One future per twin**: the month each twin was our size (on the way up when possible); what it did over the next 12 months, applied to our level. A twin that closed goes to zero.
+3. **Weights**: size fit × data quality (verified months count fully, flat averages almost nothing) × relevance today (a killer or favor of that twin that still holds counts ×1.5, one that is gone ×0.5; new killers lean toward the failures, new favors toward the successes). Each future lists its reasons in plain words.
+4. **Output**: a band per month (pessimistic, median, optimistic: 10th, 50th, 90th weighted percentile), the share of futures still selling after 12 months, the twins behind it, and the twins' curves shifted onto our timeline for the chart.
+5. **Validation**: each twin forecast from its own past using only the others, at real months with a real month 12 later; it reports how often reality fell inside the band and the median error. The factor verdicts are today's, so it isn't fully blind to hindsight.
+
+What it is not: a probability that the startup succeeds, or a model trained on many startups. With a handful of twins, the band is wide and should be shown as such. Twins in USD are compared at a fixed rate, stated in the output.
 
 ## Backtester
 
