@@ -1,0 +1,102 @@
+/*
+ * Login / sign-up. The form card on the right, standing on full-width rails;
+ * our train comes in from the left (nose at 47% of the width) with the big
+ * logo above it, placed exactly as on the landing (.big-logo in theme.css).
+ *
+ * --h is the band's height; the train's scale follows from it (the close-up
+ * shows 1.25 m of height): the roof sits 0.156 × --h below the band's top,
+ * the rails' top about 0.75 × --h.
+ */
+.auth {
+  --h: min(390px, 34vw, 44vh);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+/*
+ * The card on the right, then the band pulled up under it so the card's
+ * bottom sits just above the rails: the train runs beside the card, never under it.
+ */
+.auth-stage {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 0 2vh;
+  box-sizing: border-box;
+}
+.auth-band {
+  position: relative;
+  height: var(--h);
+  margin-top: calc(-0.75 * var(--h) + 24px);
+  /* Auto margins centre the pair when there's room, and never push the card off the top. */
+  margin-bottom: auto;
+}
+.auth-rails {
+  position: absolute;
+  inset: 0;
+}
+
+.auth-card {
+  position: relative;
+  z-index: 1;
+  align-self: flex-end;
+  margin-top: auto;
+  margin-right: 5vw;
+  width: min(600px, 41vw);
+  box-sizing: border-box;
+  display: grid;
+  gap: 16px;
+  justify-items: stretch;
+}
+.auth-card .seg {
+  justify-self: start;
+}
+.auth-quote {
+  margin: -6px 0 4px;
+  color: var(--mute);
+  font-size: 16px;
+  line-height: 1.5;
+}
+.auth-submit {
+  margin-top: 4px;
+}
+.auth-error {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  background: #fbe3e3;
+  color: #8b0000;
+  font-size: 14px;
+}
+.auth-switch {
+  margin: 0;
+  justify-self: center;
+  font-size: 14px;
+  color: var(--mute);
+}
+.auth-switch button {
+  border: 0;
+  padding: 0;
+  background: none;
+  font: 600 14px var(--text);
+  color: var(--ink);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Small screens: the form, then the train band under it. */
+@media (max-width: 900px) {
+  .auth {
+    --h: 200px;
+  }
+  .auth-card {
+    align-self: stretch;
+    width: auto;
+    margin: 24px 16px 0;
+  }
+  .auth-band {
+    margin-top: 24px;
+  }
+  .auth .big-logo {
+    display: none;
+  }
+}

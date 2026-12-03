@@ -1,0 +1,338 @@
+/*
+ * Landing. The band works like the login page: --h is its height, the train's
+ * scale follows from it (the close-up shows 1.25 m of height), the roof sits
+ * 0.156 × --h below the band's top and the rails' top about 0.75 × --h.
+ */
+.landing {
+  --h: min(390px, 34vw, 44vh);
+  min-height: 100vh;
+}
+
+/* One long pill: every section, then log in / sign up. */
+.pill-nav {
+  position: fixed;
+  z-index: 30;
+  top: 16px;
+  left: 38px;
+  right: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px;
+  border-radius: var(--r-full);
+  background: rgba(243, 242, 239, 0.88);
+  backdrop-filter: blur(12px);
+}
+.pill-nav nav {
+  display: flex;
+  gap: 2px;
+}
+.pill-nav nav button {
+  height: 38px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
+  font: 600 14px/1 var(--text);
+  color: var(--mute);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+.pill-nav nav button:hover {
+  color: var(--ink);
+}
+.pill-nav nav button.on {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(25, 28, 31, 0.06);
+}
+.pill-nav-right {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.pill-nav-right .btn {
+  height: 38px;
+}
+
+/* The ride: two screens of scroll, the stage pinned while the train rolls on. */
+.ride {
+  height: 230vh;
+}
+.ride-stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: hidden;
+}
+.ride-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10vh;
+  height: var(--h);
+}
+.ride-rails {
+  position: absolute;
+  inset: 0;
+}
+.ride-copy {
+  position: absolute;
+  left: 53vw;
+  right: 38px;
+  /* Standing on the rails, right of the train. */
+  bottom: calc(0.25 * var(--h) + 28px);
+  display: grid;
+  gap: 18px;
+  justify-items: start;
+  max-width: 640px;
+  will-change: opacity, transform;
+}
+/* The investor's copy leaves room for the tail of the last car at the right edge. */
+.ride-copy-investor {
+  right: calc(0.44 * var(--h) + 56px);
+}
+.ride-copy h1 {
+  margin: 0;
+  font: 500 clamp(38px, 4.3vw, 66px) / 1.02 var(--display);
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+.ride-copy p {
+  margin: 0;
+  max-width: 520px;
+}
+.eyebrow {
+  font: 600 13px/1 var(--text);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--stone);
+}
+
+/* How it works: two routes drawn as railway lines, one stop per agent. */
+.how {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 140px 38px 80px;
+}
+.how-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 48px;
+  align-items: end;
+  margin-bottom: 64px;
+}
+.how-head p {
+  margin: 0;
+  color: var(--mute);
+}
+.routes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 64px;
+}
+.route {
+  --line: var(--primary);
+}
+.route-investor {
+  --line: var(--slate);
+}
+.route-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.route-head h3 {
+  margin: 0;
+  font: 500 26px/1.1 var(--display);
+}
+.route-icon {
+  width: 120px;
+  height: 104px;
+  flex: none;
+}
+.route ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.route li {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 0 0 26px 34px;
+}
+/* The line… */
+.route li::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 6px;
+  bottom: -6px;
+  width: 4px;
+  background: var(--line);
+}
+.route li:last-child::before {
+  display: none;
+}
+/* …and the stop. */
+.route li::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--canvas);
+  border: 4px solid var(--line);
+  box-sizing: border-box;
+}
+.route li b {
+  font: 600 17px/1.2 var(--text);
+  color: var(--ink);
+}
+.route li span {
+  color: var(--mute);
+  line-height: 1.5;
+  max-width: 500px;
+}
+
+.engine {
+  margin-top: 72px;
+  border-top: 1px solid var(--hairline);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 64px;
+}
+.engine-row {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  padding-top: 36px;
+}
+.engine-row h3 {
+  margin: 0 0 8px;
+  font: 500 22px/1.2 var(--display);
+}
+.engine-row p {
+  margin: 0;
+  color: var(--mute);
+  line-height: 1.6;
+}
+.engine-row p b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.engine-icon {
+  width: 96px;
+  height: 96px;
+  flex: none;
+}
+.engine-note {
+  grid-column: 1 / -1;
+  margin: 28px 0 0;
+  font-size: 14px;
+  color: var(--stone);
+}
+
+/* Pricing: a fare board, two columns, dotted leaders. */
+.fares {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 80px 38px 120px;
+}
+.fares-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 40px;
+}
+.fares-head h2 {
+  margin: 0;
+}
+.fares-icon {
+  width: 200px;
+  height: 110px;
+}
+.fare-board {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 64px;
+}
+.fare-col h3 {
+  margin: 0 0 6px;
+  font: 600 13px/1 var(--text);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--stone);
+}
+.fare {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.fare-name {
+  font: 500 22px/1.2 var(--display);
+  color: var(--ink);
+}
+.fare i {
+  border-bottom: 2px dotted var(--faint);
+  transform: translateY(-5px);
+}
+.fare strong {
+  font: 500 22px/1 var(--display);
+  white-space: nowrap;
+}
+.fare-gets {
+  grid-column: 1 / -1;
+  color: var(--mute);
+  font-size: 15px;
+}
+.fares-note {
+  margin: 28px 0 0;
+  color: var(--stone);
+  font-size: 14px;
+}
+
+.footer {
+  padding: 32px 38px;
+  background: var(--slate);
+  color: var(--on-slate-mute);
+  font-size: 14px;
+}
+
+@media (max-width: 900px) {
+  .landing {
+    --h: 200px;
+  }
+  .pill-nav {
+    left: 12px;
+    right: 12px;
+    overflow-x: auto;
+  }
+  .pill-nav nav button {
+    padding: 0 12px;
+  }
+  .ride-band {
+    bottom: 6vh;
+  }
+  .ride-copy {
+    left: 16px;
+    right: 16px;
+    bottom: calc(100% + 24px);
+  }
+  .ride .big-logo {
+    display: none;
+  }
+  .how-head,
+  .routes,
+  .engine,
+  .fare-board {
+    grid-template-columns: 1fr;
+  }
+}

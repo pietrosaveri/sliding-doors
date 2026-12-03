@@ -1,0 +1,194 @@
+/*
+ * The page transition, drawn like our train's side (the Astra asset): orange
+ * body, yellow roof and stripe, navy windows with a thin cream rim, a door
+ * outlined in cream, navy undercarriage. Flat colours, like the 3D render.
+ */
+.doors {
+  --body: #eba74c;
+  --roof: #ecc66a;
+  --stripe: #f1c560;
+  --navy: #1d2147;
+  --rim: #f3e6c8;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: all;
+  overflow: hidden;
+}
+
+/* Investors' train: deep slate body, gold roof and stripe. */
+.doors-investor {
+  --body: #3b4266;
+  --roof: #f2c14e;
+  --stripe: #f2c14e;
+  --navy: #161a36;
+}
+.doors-investor .leaf-roof {
+  border-bottom-color: #c99a2e;
+}
+
+.leaf {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  display: grid;
+  grid-template-rows: 11vh 1fr 9vh;
+  background: var(--body);
+}
+.leaf-left {
+  left: 0;
+}
+.leaf-right {
+  right: 0;
+}
+
+.leaf-roof {
+  background: var(--roof);
+  border-bottom: 4px solid #d99a45;
+}
+.leaf-base {
+  background: var(--navy);
+}
+
+.leaf-body {
+  position: relative;
+}
+/* The stripe band runs across the body and the door, like on the train. */
+.leaf-stripe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 64%;
+  height: 7vh;
+  background: var(--stripe);
+}
+/* One big passenger window on the outer side of each leaf. */
+.leaf-window {
+  position: absolute;
+  top: 12%;
+  width: 26%;
+  height: 34%;
+  border-radius: 22px;
+  background: var(--navy);
+  border: 4px solid var(--rim);
+}
+.leaf-left .leaf-window {
+  left: 12%;
+}
+.leaf-right .leaf-window {
+  right: 12%;
+}
+/* The door: a cream outline next to the seam, with its small window. */
+.leaf-door {
+  position: absolute;
+  z-index: 1;
+  top: 6%;
+  bottom: 4%;
+  width: 34%;
+  border: 3px solid var(--rim);
+  border-radius: 18px;
+}
+.leaf-left .leaf-door {
+  right: 0;
+  border-right: 0;
+  border-radius: 18px 0 0 18px;
+}
+.leaf-right .leaf-door {
+  left: 0;
+  border-left: 0;
+  border-radius: 0 18px 18px 0;
+}
+.leaf-door-window {
+  position: absolute;
+  top: 10%;
+  width: 52%;
+  height: 26%;
+  border-radius: 14px;
+  background: var(--navy);
+  border: 3px solid var(--rim);
+}
+.leaf-left .leaf-door-window {
+  right: 18%;
+}
+.leaf-right .leaf-door-window {
+  left: 18%;
+}
+/* The rubber seal where the two leaves meet. */
+.leaf-left::after,
+.leaf-right::after {
+  content: "";
+  position: absolute;
+  top: 11vh;
+  bottom: 9vh;
+  width: 4px;
+  background: var(--navy);
+}
+.leaf-left::after {
+  right: 0;
+}
+.leaf-right::after {
+  left: 0;
+}
+
+/* The destination sign on the roof, like the dark block on the asset's roof. */
+.door-sign {
+  position: absolute;
+  top: calc(5.5vh - 22px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  height: 44px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+  background: var(--navy);
+  color: var(--stripe);
+  font: 600 15px/1 var(--text);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transition: opacity 0.25s;
+}
+
+/* closing: the leaves slide in and meet; opening: a short pause, then they slide apart. */
+.doors-closing .leaf-left {
+  animation: leaf-in-left 0.7s cubic-bezier(0.55, 0, 0.25, 1) both;
+}
+.doors-closing .leaf-right {
+  animation: leaf-in-right 0.7s cubic-bezier(0.55, 0, 0.25, 1) both;
+}
+.doors-opening .leaf-left {
+  animation: leaf-out-left 1s cubic-bezier(0.6, 0, 0.3, 1) 0.1s both;
+}
+.doors-opening .leaf-right {
+  animation: leaf-out-right 1s cubic-bezier(0.6, 0, 0.3, 1) 0.1s both;
+}
+.doors-closing .door-sign {
+  opacity: 0;
+}
+.doors-opening .door-sign {
+  opacity: 0;
+  transition-delay: 0.05s;
+}
+@keyframes leaf-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes leaf-in-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes leaf-out-left {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes leaf-out-right {
+  to {
+    transform: translateX(100%);
+  }
+}
