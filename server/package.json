@@ -11,7 +11,8 @@
     "test:live": "vitest run test/live",
     "seed": "tsx scripts/seed-demo.ts",
     "buy": "tsx scripts/test-purchase.ts",
-    "credits": "tsx scripts/buy-credits.ts"
+    "credits": "tsx scripts/buy-credits.ts",
+    "prep": "tsx scripts/prepare.ts"
   },
   "keywords": [],
   "author": "",

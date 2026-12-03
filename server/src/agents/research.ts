@@ -106,7 +106,7 @@ export class ResearchPipeline {
    * stored, so the next run tries it again.
    */
   async history(startup: Startup, opts: { force?: boolean } = {}): Promise<{ history: Record<string, TwinSnapshot[]>; read: number; cached: number; failed: string[] }> {
-    const twins = this.need<Twin[]>(startup, "twins").filter((t) => t.url);
+    const twins = (await this.withSites(startup)).filter((t) => t.url);
     const history = opts.force ? {} : { ...(this.deps.store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {}) };
     const failed: string[] = [];
     let read = 0;
@@ -133,6 +133,18 @@ export class ResearchPipeline {
     }
     if (twins.length > 0 && read === 0 && cached === 0) throw new Error(`No twin's history could be read. ${failed.join("; ")}`);
     return { history, read, cached, failed };
+  }
+
+  /** Looks up the website of twins found without one (one search each) and saves it on the stored twins. */
+  private async withSites(startup: Startup): Promise<Twin[]> {
+    const twins = this.need<Twin[]>(startup, "twins");
+    const missing = twins.filter((t) => !t.url);
+    if (missing.length === 0) return twins;
+    const sites = await Promise.all(missing.map((t) => this.scout.findSite(t)));
+    const found = new Map(missing.map((t, i) => [t.name, sites[i]]));
+    const updated = twins.map((t) => (found.get(t.name) ? { ...t, url: found.get(t.name)! } : t));
+    if (sites.some(Boolean)) this.save(startup, "twins", updated);
+    return updated;
   }
 
   /** Growth curves from the stored history (no API calls). */

@@ -38,6 +38,8 @@ The local `.data/app.db` holds the Seizury Diary **test** seed (CREEM test store
 
 ## Pietro: research pipeline and demo preparation (Scout, Launcher, Time Machine)
 
+**Status 3 Dec:** X1, B03, B07 tooling (`npm run prep`), X2, B11 API and B12 are built and tested, offline and live. Left: run `npm run prep` on the chosen startup (B07); UI to use curves/compare (B11).
+
 | Order | Item | What | Notes |
 |---|---|---|---|
 | 1 | **X1** · Twin history safe to run | `twinHistory` saves nothing until every twin is done; one failed Time Machine call (e.g. a dead twin with no `/pricing`) throws away every Claude call made so far. Catch per page and per twin, save after each twin, skip cached twins unless `force`, emit `history_progress` | **Before anyone runs history** (~90 Claude calls) |

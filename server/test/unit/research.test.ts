@@ -3,7 +3,7 @@ import { score } from "../../src/agents/backtest.js";
 import { buildCurves, compareWithTwins, lowestPrice, monthsBetween, parsePrice } from "../../src/agents/curves.js";
 import { twinPriceHistory } from "../../src/agents/launcher.js";
 import { ResearchPipeline } from "../../src/agents/research.js";
-import { Scout, type Twin, type TwinSnapshot } from "../../src/agents/scout.js";
+import { Scout, siteMatchesName, type Twin, type TwinSnapshot } from "../../src/agents/scout.js";
 import { KeenableClient } from "../../src/clients/keenable.js";
 import { openDb } from "../../src/db.js";
 import { createApp } from "../../src/http/app.js";
@@ -188,10 +188,40 @@ describe("Research pipeline", () => {
     expect(store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history")!.Pear).toHaveLength(4);
   });
 
+  it("finds the website of twins research left without one, before reading their history", async () => {
+    const startup = addStartup();
+    store.saveResearch(startup.id, "twins", [{ ...pear, name: "Vowel", url: null }, { ...akili, name: "Mem", url: null }]);
+    const k = keenableRoutes({
+      ...timeMachine(),
+      "/v1/search": (b) => ({
+        results:
+          b.query === "Vowel official website"
+            ? [{ title: "Vowel raises", url: "https://techcrunch.com/vowel" }, { title: "Vowel", url: "https://www.vowel.com/about" }]
+            : [{ title: "Memrise", url: "https://www.memrise.com" }],
+      }),
+    });
+    const llm = new ScriptedLlm(Array.from({ length: 5 }, () => ({ ...facts(), evidence: [{ url: "https://www.vowel.com", quote: "Track every seizure." }] })));
+    const r = await new ResearchPipeline({ store, keenable: new KeenableClient("key", k.impl), llm }).history(startup);
+    expect(r.read).toBe(1);
+    const twins = store.getResearch<Twin[]>(startup.id, "twins")!;
+    expect(twins.map((t) => t.url)).toEqual(["https://www.vowel.com", null]);
+  });
+
   it("refuses to run a step before the one it needs", async () => {
     const startup = addStartup();
     const p = new ResearchPipeline({ store, keenable: new KeenableClient("key", keenableRoutes({}).impl), llm: new ScriptedLlm([]) });
     await expect(p.killers(startup)).rejects.toThrow("Run the twins step first");
+  });
+});
+
+describe("A company's own site", () => {
+  it("is a domain named after the company, not a namesake or a press page", () => {
+    expect(siteMatchesName("https://www.vowel.com/pricing", "Vowel")).toBe(true);
+    expect(siteMatchesName("https://get.mem.ai", "Mem")).toBe(true);
+    expect(siteMatchesName("https://clarke.ai", "Clarke.ai")).toBe(true);
+    expect(siteMatchesName("https://www.memrise.com", "Mem")).toBe(false);
+    expect(siteMatchesName("https://techcrunch.com/vowel", "Vowel")).toBe(false);
+    expect(siteMatchesName("https://ab.com", "AB")).toBe(false);
   });
 });
 

@@ -1,0 +1,13 @@
+{
+  "name": "Seizury Diary",
+  "oneLiner": "A seizure diary app for people with epilepsy and their caregivers",
+  "sector": "Digital health",
+  "country": "FI",
+  "launchPlan": {
+    "positioning": "The diary people with epilepsy actually keep, sold directly to patients and families.",
+    "tiers": [
+      { "name": "Diary Plus", "price": 900, "billing": "monthly", "description": "Unlimited entries, reminders and reports for your neurologist" },
+      { "name": "Family", "price": 1900, "billing": "monthly", "description": "Up to four caregivers on one diary" }
+    ]
+  }
+}

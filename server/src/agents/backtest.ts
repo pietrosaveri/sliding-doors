@@ -42,11 +42,14 @@ export interface BacktestResult {
 }
 
 export const BACKTEST_STEPS = ["twins", "killers", "why_now", "outcome"] as const;
+/** Each why-now check costs two model calls and two searches; a replay checks the strongest few. */
+const MAX_KILLERS = 4;
 
 const LIMITATIONS = [
   "Searches are restricted to pages published and captured before the date, but Claude's own knowledge isn't; prompts tell it to use only the results.",
   "One company per case: a single replay shows the method can work, not how often it does.",
   "Medium risk and unknown outcomes are not scored.",
+  `At most ${MAX_KILLERS} causes are checked, the most important of each twin first.`,
 ];
 
 export class Backtester {
@@ -70,8 +73,13 @@ export class Backtester {
     const asOf = { asOf: c.asOf };
     const twins = (await ctx.step("twins", () => this.scout.findTwins(c, { ...asOf, maxTwins: 5 }), (t) => `${t.length} twins`)) ?? [];
     const fallen = twins.filter((t) => t.status === "dead" || t.status === "pivoted");
+    // Each twin's causes come most important first: take the top cause of every twin before any second one.
     const killers =
-      (await ctx.step("killers", async () => (await Promise.all(fallen.map((t) => this.scout.findKillers(t, c, asOf).catch(() => [])))).flat(), (k) => `${k.length} killers`)) ?? [];
+      (await ctx.step(
+        "killers",
+        async () => interleave(await Promise.all(fallen.map((t) => this.scout.findKillers(t, c, asOf).catch(() => [])))).slice(0, MAX_KILLERS),
+        (k) => `${k.length} killers`,
+      )) ?? [];
     const verdicts =
       (await ctx.step(
         "why_now",
@@ -133,6 +141,13 @@ export class Backtester {
     // An outcome without a sourced quote isn't an outcome.
     return evidence.length ? { ...judged, evidence } : { outcome: "unknown", explanation: "No sourced evidence of what happened next.", evidence: [] };
   }
+}
+
+/** [[a1, a2], [b1]] → [a1, b1, a2] */
+function interleave<T>(lists: T[][]): T[] {
+  const out: T[] = [];
+  for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]!);
+  return out;
 }
 
 /** High risk is right when the company died or pivoted; low risk when it survived or was bought. */

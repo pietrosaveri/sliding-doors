@@ -280,6 +280,17 @@ export class Scout {
     return history;
   }
 
+  /**
+   * Finds a twin's own website when research didn't give one: a search result
+   * counts only if its domain is the twin's name (vowel.com for "Vowel"), so
+   * press and directory pages never pass for the company's site.
+   */
+  async findSite(twin: Twin): Promise<string | null> {
+    const results = await this.keenable.search({ query: `${twin.name} official website`, maxResults: 10 }).catch(() => [] as SearchResult[]);
+    const hit = results.find((r) => siteMatchesName(r.url, twin.name));
+    return hit ? siteOrigin(hit.url) : null;
+  }
+
   private async readSnapshot(origin: string, asOf: string, pages: FetchedPage[]): Promise<TwinSnapshot | null> {
     const facts = await this.llm.json(
       z.object({
@@ -366,6 +377,20 @@ function siteOrigin(url: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+/** True when the URL's domain is the company's name: "vowel.com" or "get.mem.ai" for "Mem", "clarke.ai" for "Clarke.ai", not "memrise.com". */
+export function siteMatchesName(url: string, name: string): boolean {
+  const key = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (key.length < 3) return false;
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  const core = host.replace(/^(www|get|app|try|go)\./, "");
+  return core.split(".")[0] === key || core.replace(/[^a-z0-9]/g, "") === key;
 }
 
 /** Keeps the newest capture of each month. */

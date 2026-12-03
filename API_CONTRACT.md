@@ -61,6 +61,7 @@ interface Traction {
 
 type KillerCategory = "no_distribution_channel" | "nobody_pays" | "price" | "market_not_ready" | "regulation" | "competition" | "ran_out_of_money" | "technology" | "team";
 
+// Twin.url: null when research found no site; the history step looks it up and fills it in when the domain matches the name.
 interface Twin { name: string; url: string | null; status: "alive" | "dead" | "acquired" | "pivoted" | "unknown"; startYear: number | null; endYear: number | null; similarity: string; evidence: Evidence[] }
 interface Killer { twin: string; category: KillerCategory; explanation: string; diedAround: string | null; evidence: Evidence[] }
 interface WhyNowVerdict {
