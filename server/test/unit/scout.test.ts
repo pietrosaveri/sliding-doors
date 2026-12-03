@@ -42,11 +42,17 @@ describe("Scout", () => {
     const fetch = keenableFetch(results);
     const llm = new ScriptedLlm([
       { indicator: "reimbursement for prescription digital therapeutics" },
-      { verdict: "weaker", explanation: "Then insurers didn't pay. Now some do.", thenEvidence: [{ url: "https://forbes.com/pear", quote: "shortfalls on insurers" }], nowEvidence: [] },
+      {
+        verdict: "weaker",
+        explanation: "Then insurers didn't pay. Now some do.",
+        thenEvidence: [{ url: "https://forbes.com/pear", quote: "shortfalls on insurers" }],
+        nowEvidence: [{ url: "https://forbes.com/pear", quote: "CEO blames shortfalls" }],
+      },
     ]);
     const killer = { twin: "Pear Therapeutics", category: "nobody_pays" as const, explanation: "Insurers didn't pay", diedAround: "2023-04-07", evidence: [] };
     const verdict = await new Scout(new KeenableClient(undefined, fetch.impl), llm).whyNow(killer, brief, "2023-01-01");
     expect(verdict.verdict).toBe("weaker");
+    expect(verdict.insufficientEvidence).toBe(false);
     expect(verdict.then.evidence).toHaveLength(1);
     const bodies = fetch.requests.map((r) => r.body as Record<string, unknown>);
     expect(bodies.some((b) => b.query_time === "2023-04-07")).toBe(true);

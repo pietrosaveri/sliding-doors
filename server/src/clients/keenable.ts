@@ -32,8 +32,13 @@ export interface SearchParams {
 
 export interface FetchedPage {
   url: string;
+  /** Time Machine only: `ok`, or why there is no content (`not_captured`, `no_content`, `failed`). */
+  status?: "ok" | "not_captured" | "no_content" | "failed" | string;
   content?: string;
   title?: string;
+  /** When Keenable captured this copy (Time Machine). */
+  acquired_at?: string | null;
+  published_at?: string | null;
   error?: { status?: number; code?: string; message?: string };
 }
 
@@ -115,9 +120,14 @@ export class KeenableClient {
     return data.versions ?? data.items ?? [];
   }
 
-  async timeMachineFetch(urls: string[], asOf: string): Promise<FetchedPage[]> {
+  /** Reads up to 10 pages as they were at `asOf` (the newest capture at or before it). */
+  async timeMachineFetch(urls: string[], asOf: string, maxChars?: number): Promise<FetchedPage[]> {
     this.requireKey("Time Machine");
-    const data = await this.post<{ results?: FetchedPage[] }>("/v1/time-machine/fetch", { urls, as_of: rfc3339(asOf) });
+    const data = await this.post<{ results?: FetchedPage[] }>("/v1/time-machine/fetch", {
+      urls,
+      as_of: rfc3339(asOf),
+      content: maxChars ? { max_chars: maxChars } : undefined,
+    });
     return data.results ?? [];
   }
 

@@ -9,16 +9,20 @@ import { proposeTerms, repaymentState, type RiskLevel } from "../domain/deal.js"
 import type { Thesis } from "../domain/thesis.js";
 import { FARES, ticketValue } from "../domain/ticket.js";
 import { Dealmaker } from "../agents/dealmaker.js";
-import { Launcher, type LaunchPlan } from "../agents/launcher.js";
+import type { LaunchPlan } from "../agents/launcher.js";
 import type { Llm } from "../agents/llm.js";
 import { codename, Matchmaker } from "../agents/matchmaker.js";
-import { Scout, type Killer, type Twin, type WhyNowVerdict } from "../agents/scout.js";
+import type { Killer, Twin, WhyNowVerdict } from "../agents/scout.js";
+import { MissingResearchError } from "../agents/research.js";
 import { Watcher } from "../agents/watcher.js";
 import type { KillerWatch } from "../agents/monitors.js";
 import { CREDITS_PER_PACK, InsufficientCreditsError, UnauthorizedError, type AgentDesk } from "../agents/agent-desk.js";
 import { verifyCreemSignature } from "../clients/creem.js";
-import { fundDealsQuery, twinInvestorsQuery, type KeenableSelect } from "../clients/keenable-select.js";
+import { fundDealsQuery, type KeenableSelect } from "../clients/keenable-select.js";
 import type { AppEvent, Startup, Store } from "../store.js";
+import { JobRunner } from "../jobs.js";
+import { HttpError, requireResearch, requireSelect, requireStartup } from "./helpers.js";
+import { registerResearchRoutes } from "./routes/research.js";
 
 export interface AppDeps {
   store: Store;
@@ -45,12 +49,14 @@ export function createApp(deps: AppDeps) {
   const dealmaker = new Dealmaker(store, creem);
   const watcher = new Watcher(store, creem, matchmaker, dealmaker);
   const newSandbox = deps.newSandbox ?? (() => createSandbox());
+  const jobs = new JobRunner(store);
 
   const app = new Hono();
   app.use("/api/*", cors());
 
   app.onError((err, c) => {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
+    if (err instanceof MissingResearchError) return c.json({ error: err.message }, 409);
     if (err instanceof z.ZodError) return c.json({ error: "Invalid request", issues: err.issues }, 400);
     if (err instanceof UnauthorizedError) return c.json({ error: err.message }, 401);
     if (err instanceof InsufficientCreditsError) return c.json({ error: err.message }, 402);
@@ -95,6 +101,7 @@ export function createApp(deps: AppDeps) {
         launchPlan: store.getResearch<LaunchPlan>(startup.id, "launch_plan"),
         launched: store.getResearch(startup.id, "launched"),
         twinInvestors: store.getResearch(startup.id, "twin_investors"),
+        curves: store.getResearch(startup.id, "curves"),
       },
       deals: store.listDeals(startup.id).map((d) => dealmaker.summary(d)),
       matches: store.listMatchesForStartup(startup.id).map((m) => ({ ...m, investorName: store.getInvestor(m.investorId)?.name })),
@@ -115,69 +122,7 @@ export function createApp(deps: AppDeps) {
     return c.json({ checkoutUrl: checkout.checkoutUrl });
   });
 
-  // ---------- research (Scout) ----------
-
-  app.post("/api/startups/:id/research/twins", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    const twins = await scout(llm, keenable).findTwins(brief(startup));
-    store.saveResearch(startup.id, "twins", twins);
-    store.emit("twins_found", { count: twins.length, names: twins.map((t) => t.name) }, { startupId: startup.id });
-    return c.json(twins);
-  });
-
-  app.post("/api/startups/:id/research/killers", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    const twins = requireResearch<Twin[]>(store, startup.id, "twins");
-    const s = scout(llm, keenable);
-    const fallen = twins.filter((t) => t.status === "dead" || t.status === "pivoted");
-    const killers = (await Promise.all(fallen.map((t) => s.findKillers(t, brief(startup))))).flat();
-    store.saveResearch(startup.id, "killers", killers);
-    store.emit("killers_found", { count: killers.length }, { startupId: startup.id });
-    return c.json(killers);
-  });
-
-  app.post("/api/startups/:id/research/why-now", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    const killers = requireResearch<Killer[]>(store, startup.id, "killers");
-    const twins = store.getResearch<Twin[]>(startup.id, "twins") ?? [];
-    const s = scout(llm, keenable);
-    const verdicts = await Promise.all(
-      killers.map((k) => {
-        const endYear = twins.find((t) => t.name === k.twin)?.endYear;
-        return s.whyNow(k, brief(startup), `${endYear ?? new Date().getFullYear() - 3}-06-01`);
-      }),
-    );
-    store.saveResearch(startup.id, "why_now", verdicts);
-    store.emit("why_now_ready", { verdicts: verdicts.map((v) => ({ twin: v.twin, category: v.category, verdict: v.verdict })) }, { startupId: startup.id });
-    return c.json(verdicts);
-  });
-
-  app.post("/api/startups/:id/research/history", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    const twins = requireResearch<Twin[]>(store, startup.id, "twins");
-    const s = scout(llm, keenable);
-    const history: Record<string, unknown> = {};
-    for (const twin of twins.filter((t) => t.url)) history[twin.name] = await s.twinHistory(twin);
-    store.saveResearch(startup.id, "history", history);
-    return c.json(history);
-  });
-
-  /** Who funded the twins (Keenable SELECT): the investors who already know this market. */
-  app.post("/api/startups/:id/research/twin-investors", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    const twins = requireResearch<Twin[]>(store, startup.id, "twins");
-    const result = await requireSelect(deps.select).query(twinInvestorsQuery(twins.map((t) => ({ name: t.name, about: t.similarity }))));
-    // SELECT names companies as the press does ("Pear Therapeutics, Inc.", "Epilepsy Action"): match either way round,
-    // and drop rows that belong to no twin.
-    const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const twinOf = (company: string) => twins.find((t) => key(company) && (key(company).includes(key(t.name)) || key(t.name).includes(key(company))));
-    const rows = result.rows.flatMap((r) => {
-      const twin = twinOf(r.company ?? "");
-      return twin ? [{ ...r, twin: twin.name, twinStatus: twin.status }] : [];
-    });
-    store.saveResearch(startup.id, "twin_investors", rows);
-    return c.json(rows);
-  });
+  registerResearchRoutes(app, { store, keenable, llm, select: deps.select, creemMode: deps.creemMode, jobs, riskOf: riskFromWhyNow });
 
   // ---------- killer watch (Keenable Monitors) ----------
 
@@ -203,28 +148,6 @@ export function createApp(deps: AppDeps) {
     const startup = requireStartup(store, c.req.param("startupId"));
     const ok = await requireWatch(deps.killerWatch).handleDelivery(startup.id, await c.req.text(), c.req.raw.headers);
     return ok ? c.json({ ok: true }) : c.json({ error: "Bad signature" }, 401);
-  });
-
-  // ---------- launch (Launcher) ----------
-
-  /** Proposes tiers with Claude, or saves the founder's own edited plan when one is sent. */
-  app.post("/api/startups/:id/launch/plan", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    const edited = LaunchPlanInput.optional().parse(await c.req.json().catch(() => undefined));
-    const twins = store.getResearch<Twin[]>(startup.id, "twins") ?? [];
-    const plan: LaunchPlan = edited ?? (await new Launcher(keenable, requireLlm(llm)).plan(brief(startup), twins));
-    store.saveResearch(startup.id, "launch_plan", plan);
-    return c.json(plan);
-  });
-
-  app.post("/api/startups/:id/launch", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    const plan = requireResearch<LaunchPlan>(store, startup.id, "launch_plan");
-    // Launching only calls CREEM; it needs no model.
-    const launched = await new Launcher(keenable, llm ?? noLlm).launch(creemClient(startup.creemApiKey, deps.creemMode), plan);
-    store.saveResearch(startup.id, "launched", launched);
-    store.emit("store_launched", { tiers: launched.map((t) => ({ name: t.name, price: t.price })) }, { startupId: startup.id });
-    return c.json(launched);
   });
 
   // ---------- investors & matchmaking ----------
@@ -386,7 +309,7 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
-  return { app, watcher, matchmaker, dealmaker };
+  return { app, watcher, matchmaker, dealmaker, jobs };
 }
 
 // ---------- inputs ----------
@@ -409,23 +332,6 @@ const ThesisInput: z.ZodType<Thesis> = z.object({
   minActiveSubscriptions: z.number().int().nonnegative().optional(),
 });
 
-const LaunchPlanInput = z.object({
-  positioning: z.string(),
-  tiers: z
-    .array(
-      z.object({
-        name: z.string().min(1),
-        price: z.number().int().nonnegative(),
-        billing: z.enum(["monthly", "yearly", "one_time"]),
-        description: z.string(),
-        rationale: z.string().default(""),
-        evidence: z.array(z.object({ url: z.string(), quote: z.string() })).default([]),
-      }),
-    )
-    .min(1)
-    .max(3),
-});
-
 const InvestorInput = z.object({ name: z.string().min(1), thesis: ThesisInput, creemStoreId: z.string().optional() });
 
 const DealInput = z.object({
@@ -436,24 +342,6 @@ const DealInput = z.object({
 });
 
 // ---------- helpers ----------
-
-class HttpError extends Error {
-  constructor(
-    readonly status: 400 | 404 | 409 | 503,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-const noLlm: Llm = {
-  json: () => Promise.reject(new HttpError(503, "Claude is not configured")),
-};
-
-function requireLlm(llm: Llm | null): Llm {
-  if (!llm) throw new HttpError(503, "Claude is not configured (set ANTHROPIC_API_KEY)");
-  return llm;
-}
 
 function requireDesk(desk: AgentDesk | null | undefined): AgentDesk {
   if (!desk) throw new HttpError(503, "The agent desk isn't set up");
@@ -466,34 +354,9 @@ function bearer(c: Context): string {
   return token;
 }
 
-function requireSelect(select: KeenableSelect | null | undefined): KeenableSelect {
-  if (!select) throw new HttpError(503, "Keenable SELECT needs KEENABLE_API_KEY");
-  return select;
-}
-
 function requireWatch(watch: KillerWatch | null | undefined): KillerWatch {
   if (!watch) throw new HttpError(503, "Killer watch needs KEENABLE_API_KEY");
   return watch;
-}
-
-function scout(llm: Llm | null, keenable: KeenableClient): Scout {
-  return new Scout(keenable, requireLlm(llm));
-}
-
-function requireStartup(store: Store, id: string): Startup {
-  const startup = store.getStartup(id);
-  if (!startup) throw new HttpError(404, "Unknown startup");
-  return startup;
-}
-
-function requireResearch<T>(store: Store, startupId: string, kind: string): T {
-  const data = store.getResearch<T>(startupId, kind);
-  if (!data) throw new HttpError(409, `Run the ${kind.replace("_", " ")} step first`);
-  return data;
-}
-
-function brief(s: Startup) {
-  return { name: s.name, oneLiner: s.oneLiner, sector: s.sector, country: s.country };
 }
 
 /** Never send API keys or webhook secrets to the browser. */

@@ -4,7 +4,7 @@ import type { ProductCurrency, ProductRequestBillingPeriod } from "creem/models/
 import type { KeenableClient } from "../clients/keenable.js";
 import { groundEvidence, type Evidence } from "../domain/evidence.js";
 import type { Llm } from "./llm.js";
-import { formatResults, toDocs, type StartupBrief, type Twin } from "./scout.js";
+import { formatResults, toDocs, type StartupBrief, type Twin, type TwinSnapshot } from "./scout.js";
 
 /**
  * Launcher: turns what the twins teach into positioning and price tiers, then
@@ -36,7 +36,11 @@ export class Launcher {
     private readonly llm: Llm,
   ) {}
 
-  async plan(brief: StartupBrief, twins: Twin[], currency = "EUR"): Promise<LaunchPlan> {
+  /**
+   * `history` (from Scout.twinHistory) adds what each twin actually charged over
+   * time, read from its own pages, so the rationale can cite it.
+   */
+  async plan(brief: StartupBrief, twins: Twin[], history: Record<string, TwinSnapshot[]> = {}, currency = "EUR"): Promise<LaunchPlan> {
     const competitors = await this.keenable.search({
       query: `${brief.sector} ${brief.oneLiner} pricing plans`,
       mode: "pro",
@@ -45,6 +49,7 @@ export class Launcher {
     const twinSummary = twins
       .map((t) => `- ${t.name} (${t.status}${t.endYear ? `, ended ${t.endYear}` : ""}): ${t.similarity}`)
       .join("\n");
+    const pastPrices = twinPriceHistory(history);
     const out = await this.llm.json(
       z.object({
         positioning: z.string().describe("One sentence: who it is for and why it wins where the twins failed"),
@@ -64,8 +69,8 @@ export class Launcher {
       }),
       {
         system:
-          "Propose positioning and up to three price tiers for a startup, learning from twins that lived or died and from current competitor pricing. Quote prices verbatim from the results as evidence.",
-        user: `${brief.name}: ${brief.oneLiner}\n\nTwins:\n${twinSummary}\n\nCurrent competitor pricing results:\n${formatResults(competitors)}`,
+          "Propose positioning and up to three price tiers for a startup, learning from twins that lived or died (and what they charged over time) and from current competitor pricing. In each rationale, name the twins or competitors and the prices you learned from. Quote competitor prices verbatim from the results as evidence.",
+        user: `${brief.name}: ${brief.oneLiner}\n\nTwins:\n${twinSummary}${pastPrices ? `\n\nWhat the twins charged over time (their own pages, Keenable Time Machine):\n${pastPrices}` : ""}\n\nCurrent competitor pricing results:\n${formatResults(competitors)}`,
       },
     );
     const docs = toDocs(competitors);
@@ -94,6 +99,15 @@ export class Launcher {
     }
     return launched;
   }
+}
+
+/** One line per twin snapshot with prices, e.g. "- Pear (2021-03): Basic $9/mo; Pro $29/mo". */
+export function twinPriceHistory(history: Record<string, TwinSnapshot[]>): string {
+  return Object.entries(history)
+    .flatMap(([twin, snapshots]) =>
+      snapshots.filter((s) => s.priceTiers.length).map((s) => `- ${twin} (${s.asOf.slice(0, 7)}): ${s.priceTiers.map((t) => `${t.name} ${t.price}`).join("; ")}`),
+    )
+    .join("\n");
 }
 
 const BILLING_PERIOD = {

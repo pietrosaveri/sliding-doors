@@ -1,0 +1,155 @@
+import type { Traction } from "../domain/traction.js";
+import type { Twin, TwinSnapshot } from "./scout.js";
+
+/**
+ * Growth curves of the twins (F3) and "you vs your twins" (F12), computed
+ * from the twins' captured pages (scout.twinHistory) and our verified traction.
+ * Pure functions: no API calls.
+ *
+ * Month 0 is a public-launch proxy on both sides: for a twin, the first month
+ * Time Machine captured its site; for us, the first month with revenue on CREEM.
+ */
+
+/**
+ * How much to trust a point:
+ * verified = revenue from a payment provider · filed = official filings ·
+ * reported = stated by the company itself (its own pages) · estimated = our approximation.
+ */
+export type Trust = "verified" | "filed" | "reported" | "estimated";
+
+export interface CurvePoint {
+  month: number;
+  asOf: string;
+  teamSize: number | null;
+  openJobs: number | null;
+  /** Lowest paid price listed, minor units; 0 when only a free plan was listed; null when no price was found. */
+  minPrice: number | null;
+  /** Currency symbol or code as written on the page ("$", "€", "USD"…), null when unknown. */
+  currency: string | null;
+  tagline: string | null;
+  trust: Trust;
+  source: string | null;
+}
+
+export interface TwinCurve {
+  twin: string;
+  status: Twin["status"];
+  month0: string;
+  points: CurvePoint[];
+  /** Months from month 0 to the twin's end (mid-year of `endYear`), null while it's alive or the year is unknown. */
+  endMonth: number | null;
+  endTrust: Trust | null;
+}
+
+export interface TwinCurves {
+  twins: TwinCurve[];
+}
+
+export function buildCurves(twins: Twin[], history: Record<string, TwinSnapshot[]>): TwinCurves {
+  const curves: TwinCurve[] = [];
+  for (const twin of twins) {
+    const snapshots = [...(history[twin.name] ?? [])].sort((a, b) => a.asOf.localeCompare(b.asOf));
+    if (snapshots.length === 0) continue;
+    const month0 = monthStart(snapshots[0]!.asOf);
+    const points = snapshots.map((s) => {
+      const price = lowestPrice(s.priceTiers.map((t) => t.price));
+      return {
+        month: monthsBetween(month0, s.asOf),
+        asOf: s.asOf,
+        teamSize: s.teamSize,
+        openJobs: s.openJobs,
+        minPrice: price?.amount ?? null,
+        currency: price?.currency ?? null,
+        tagline: s.tagline,
+        trust: "reported" as const,
+        source: s.evidence[0]?.url ?? s.sources[0]?.url ?? null,
+      };
+    });
+    const ended = twin.status !== "alive" && twin.endYear !== null;
+    curves.push({
+      twin: twin.name,
+      status: twin.status,
+      month0,
+      points,
+      endMonth: ended ? Math.max(monthsBetween(month0, `${twin.endYear}-07-01`), points[points.length - 1]!.month) : null,
+      endTrust: ended ? "estimated" : null,
+    });
+  }
+  return { twins: curves };
+}
+
+export interface Comparison {
+  /** Months since our first month with revenue. */
+  ourMonth: number;
+  /** Our lowest launched price, minor units, or null before launching. */
+  ourMinPrice: number | null;
+  /** The twin whose lowest price was nearest ours at the same age (null when no prices compare). */
+  closestTwin: string | null;
+  rows: {
+    twin: string;
+    status: Twin["status"];
+    /** The twin's latest point at or before our age (its first point if we're younger). */
+    theirsAtSameMonth: CurvePoint | null;
+    stillAliveAtOurAge: boolean;
+    /** Months the twin still had left at our age, when it ended. */
+    monthsLeftAtOurAge: number | null;
+    /** How far our lowest price is above (+) or below (−) theirs, in percent. Currencies are not converted. */
+    priceGapPct: number | null;
+  }[];
+}
+
+/** Returns null before our first sale: there's no month 0 to align to yet. */
+export function compareWithTwins(traction: Traction | null, curves: TwinCurves, ourPrices: number[], now = new Date()): Comparison | null {
+  const firstSale = traction?.series.find((p) => p.grossRevenue > 0);
+  if (!firstSale) return null;
+  const ourMonth = Math.max(0, monthsBetween(monthStart(new Date(firstSale.timestamp).toISOString()), now.toISOString()));
+  const paid = ourPrices.filter((p) => p > 0);
+  const ourMinPrice = paid.length ? Math.min(...paid) : null;
+
+  const rows = curves.twins.map((c) => {
+    const theirs = [...c.points].reverse().find((p) => p.month <= ourMonth) ?? c.points[0] ?? null;
+    const theirPrice = theirs?.minPrice ?? null;
+    return {
+      twin: c.twin,
+      status: c.status,
+      theirsAtSameMonth: theirs,
+      stillAliveAtOurAge: c.endMonth === null || c.endMonth > ourMonth,
+      monthsLeftAtOurAge: c.endMonth === null ? null : Math.max(0, c.endMonth - ourMonth),
+      priceGapPct: ourMinPrice && theirPrice ? Math.round(((ourMinPrice - theirPrice) / theirPrice) * 100) : null,
+    };
+  });
+  const priced = rows.filter((r) => r.priceGapPct !== null);
+  const closest = priced.sort((a, b) => Math.abs(a.priceGapPct!) - Math.abs(b.priceGapPct!))[0];
+  return { ourMonth, ourMinPrice, closestTwin: closest?.twin ?? null, rows };
+}
+
+/**
+ * The lowest paid price among price strings as written on a page ("$29/mo",
+ * "€9.99 per month", "Free"), in minor units. 0 when only free plans are listed.
+ */
+export function lowestPrice(prices: string[]): { amount: number; currency: string | null } | null {
+  const parsed = prices.map(parsePrice).filter((p): p is { amount: number; currency: string | null } => p !== null);
+  if (parsed.length === 0) return null;
+  const paid = parsed.filter((p) => p.amount > 0);
+  if (paid.length === 0) return { amount: 0, currency: parsed[0]!.currency };
+  return paid.sort((a, b) => a.amount - b.amount)[0]!;
+}
+
+export function parsePrice(text: string): { amount: number; currency: string | null } | null {
+  if (/\bfree\b/i.test(text) && !/\d/.test(text)) return { amount: 0, currency: null };
+  const m = /([$€£]|USD|EUR|GBP)?\s*(\d{1,3}(?:[,.]\d{3})*|\d+)(?:[.,](\d{1,2}))?\s*([$€£]|USD|EUR|GBP)?/i.exec(text);
+  if (!m) return null;
+  const whole = Number(m[2]!.replace(/[,.]/g, ""));
+  const cents = m[3] ? Number(m[3].padEnd(2, "0")) : 0;
+  return { amount: whole * 100 + cents, currency: (m[1] ?? m[4] ?? null)?.toUpperCase() ?? null };
+}
+
+function monthStart(iso: string): string {
+  return `${iso.slice(0, 7)}-01`;
+}
+
+export function monthsBetween(fromIso: string, toIso: string): number {
+  const [fy, fm] = [Number(fromIso.slice(0, 4)), Number(fromIso.slice(5, 7))];
+  const [ty, tm] = [Number(toIso.slice(0, 4)), Number(toIso.slice(5, 7))];
+  return (ty - fy) * 12 + (tm - fm);
+}

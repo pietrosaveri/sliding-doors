@@ -1,0 +1,203 @@
+import type { KeenableClient } from "../clients/keenable.js";
+import { twinInvestorsQuery, type KeenableSelect } from "../clients/keenable-select.js";
+import { SkipStep, type StepContext } from "../jobs.js";
+import type { Startup, Store } from "../store.js";
+import { buildCurves, type TwinCurves } from "./curves.js";
+import type { Llm } from "./llm.js";
+import { Scout, type Killer, type StartupBrief, type Twin, type TwinSnapshot, type WhyNowVerdict } from "./scout.js";
+
+/**
+ * The research pipeline for one startup: twins → killers → why now → twins'
+ * history → growth curves → twins' investors. Every step saves its result in
+ * the `research` table (kind = step name) as soon as it has it, so a run that
+ * stops halfway keeps what it paid for.
+ */
+export const RESEARCH_STEPS = ["twins", "killers", "why_now", "history", "curves", "twin_investors"] as const;
+export type ResearchStep = (typeof RESEARCH_STEPS)[number];
+
+export type TwinInvestorRow = Record<string, string> & { twin: string; twinStatus: Twin["status"] };
+
+export interface ResearchDeps {
+  store: Store;
+  keenable: KeenableClient;
+  llm: Llm;
+  select?: KeenableSelect | null;
+}
+
+export class ResearchPipeline {
+  private readonly scout: Scout;
+
+  constructor(private readonly deps: ResearchDeps) {
+    this.scout = new Scout(deps.keenable, deps.llm);
+  }
+
+  /**
+   * Runs the given steps in order inside a job. Steps whose result is already
+   * stored are skipped unless `force`; history also skips twins already read.
+   */
+  async run(startup: Startup, steps: readonly ResearchStep[], ctx: StepContext, opts: { force?: boolean } = {}): Promise<void> {
+    const force = opts.force ?? false;
+    const cachedUnlessForced = (kind: string) => {
+      if (!force && this.deps.store.getResearch(startup.id, kind) !== null) throw new SkipStep("Already done (send force to redo)");
+    };
+    for (const name of RESEARCH_STEPS.filter((s) => steps.includes(s))) {
+      switch (name) {
+        case "twins":
+          await ctx.step(name, async () => (cachedUnlessForced("twins"), this.twins(startup)), (t) => `${t.length} twins`);
+          break;
+        case "killers":
+          await ctx.step(name, async () => (cachedUnlessForced("killers"), this.killers(startup)), (r) => describeWithFailures(`${r.killers.length} killers`, r.failed));
+          break;
+        case "why_now":
+          await ctx.step(name, async () => (cachedUnlessForced("why_now"), this.whyNow(startup)), (r) => describeWithFailures(`${r.verdicts.length} verdicts`, r.failed));
+          break;
+        case "history":
+          // Not skipped as a whole: it resumes twin by twin.
+          await ctx.step(name, () => this.history(startup, { force }), (r) => describeWithFailures(`${r.read} twins read, ${r.cached} already stored`, r.failed));
+          break;
+        case "curves":
+          await ctx.step(name, async () => this.curves(startup), (c) => `${c.twins.length} curves`);
+          break;
+        case "twin_investors":
+          await ctx.step(
+            name,
+            async () => {
+              if (!this.deps.select) throw new SkipStep("Needs KEENABLE_API_KEY (SELECT)");
+              cachedUnlessForced("twin_investors");
+              return this.twinInvestors(startup);
+            },
+            (rows) => `${rows.length} investor rows`,
+          );
+          break;
+      }
+    }
+  }
+
+  async twins(startup: Startup): Promise<Twin[]> {
+    const twins = await this.scout.findTwins(brief(startup));
+    this.save(startup, "twins", twins);
+    this.deps.store.emit("twins_found", { count: twins.length, names: twins.map((t) => t.name) }, { startupId: startup.id });
+    return twins;
+  }
+
+  /** Why the dead and pivoted twins failed. One twin failing doesn't lose the others. */
+  async killers(startup: Startup): Promise<{ killers: Killer[]; failed: string[] }> {
+    const fallen = this.need<Twin[]>(startup, "twins").filter((t) => t.status === "dead" || t.status === "pivoted");
+    const { ok, failed } = await settle(fallen, (t) => t.name, (t) => this.scout.findKillers(t, brief(startup)));
+    const killers = ok.flat();
+    this.save(startup, "killers", killers);
+    this.deps.store.emit("killers_found", { count: killers.length }, { startupId: startup.id });
+    return { killers, failed };
+  }
+
+  async whyNow(startup: Startup): Promise<{ verdicts: WhyNowVerdict[]; failed: string[] }> {
+    const killers = this.need<Killer[]>(startup, "killers");
+    const twins = this.deps.store.getResearch<Twin[]>(startup.id, "twins") ?? [];
+    const fallbackThen = (k: Killer) => `${twins.find((t) => t.name === k.twin)?.endYear ?? new Date().getFullYear() - 3}-06-01`;
+    const { ok: verdicts, failed } = await settle(killers, (k) => `${k.twin} (${k.category})`, (k) => this.scout.whyNow(k, brief(startup), fallbackThen(k)));
+    this.save(startup, "why_now", verdicts);
+    this.deps.store.emit("why_now_ready", { verdicts: verdicts.map((v) => ({ twin: v.twin, category: v.category, verdict: v.verdict })) }, { startupId: startup.id });
+    return { verdicts, failed };
+  }
+
+  /**
+   * Reads each twin's site over time (Time Machine), saving after every twin.
+   * Twins already stored are skipped unless `force`; a twin that fails is not
+   * stored, so the next run tries it again.
+   */
+  async history(startup: Startup, opts: { force?: boolean } = {}): Promise<{ history: Record<string, TwinSnapshot[]>; read: number; cached: number; failed: string[] }> {
+    const twins = this.need<Twin[]>(startup, "twins").filter((t) => t.url);
+    const history = opts.force ? {} : { ...(this.deps.store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {}) };
+    const failed: string[] = [];
+    let read = 0;
+    let cached = 0;
+    for (const [i, twin] of twins.entries()) {
+      if (history[twin.name] && !opts.force) {
+        cached++;
+        continue;
+      }
+      const progress = (extra: Record<string, unknown>) =>
+        this.deps.store.emit("history_progress", { twin: twin.name, done: i + 1, total: twins.length, ...extra }, { startupId: startup.id });
+      try {
+        const result = await this.scout.twinHistory(twin);
+        history[twin.name] = result.snapshots;
+        this.save(startup, "history", history);
+        read++;
+        progress({ snapshots: result.snapshots.length, skipped: result.skipped.length });
+      } catch (err) {
+        // Time Machine itself unavailable (no key or access): stop, nothing else will work.
+        if (isUnavailable(err)) throw err;
+        failed.push(`${twin.name}: ${err instanceof Error ? err.message : String(err)}`);
+        progress({ error: failed[failed.length - 1] });
+      }
+    }
+    if (twins.length > 0 && read === 0 && cached === 0) throw new Error(`No twin's history could be read. ${failed.join("; ")}`);
+    return { history, read, cached, failed };
+  }
+
+  /** Growth curves from the stored history (no API calls). */
+  curves(startup: Startup): TwinCurves {
+    const twins = this.need<Twin[]>(startup, "twins");
+    const curves = buildCurves(twins, this.deps.store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {});
+    this.save(startup, "curves", curves);
+    return curves;
+  }
+
+  /** Who funded the twins (Keenable SELECT): the investors who already know this market. */
+  async twinInvestors(startup: Startup): Promise<TwinInvestorRow[]> {
+    if (!this.deps.select) throw new Error("Keenable SELECT needs KEENABLE_API_KEY");
+    const twins = this.need<Twin[]>(startup, "twins");
+    const result = await this.deps.select.query(twinInvestorsQuery(twins.map((t) => ({ name: t.name, about: t.similarity }))));
+    // SELECT names companies as the press does ("Pear Therapeutics, Inc."): match either way round, and drop rows that belong to no twin.
+    const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const twinOf = (company: string) => twins.find((t) => key(company) && (key(company).includes(key(t.name)) || key(t.name).includes(key(company))));
+    const rows = result.rows.flatMap((r) => {
+      const twin = twinOf(r.company ?? "");
+      return twin ? [{ ...r, twin: twin.name, twinStatus: twin.status }] : [];
+    });
+    this.save(startup, "twin_investors", rows);
+    return rows;
+  }
+
+  private need<T>(startup: Startup, kind: string): T {
+    const data = this.deps.store.getResearch<T>(startup.id, kind);
+    if (data === null) throw new MissingResearchError(kind);
+    return data;
+  }
+
+  private save(startup: Startup, kind: string, data: unknown): void {
+    this.deps.store.saveResearch(startup.id, kind, data);
+  }
+}
+
+/** A step needs the result of an earlier one. */
+export class MissingResearchError extends Error {
+  constructor(readonly kind: string) {
+    super(`Run the ${kind.replace("_", " ")} step first`);
+  }
+}
+
+export function brief(s: Startup): StartupBrief {
+  return { name: s.name, oneLiner: s.oneLiner, sector: s.sector, country: s.country };
+}
+
+/** Runs fn on every item; keeps the results that worked, names the ones that failed, and throws only if all failed. */
+async function settle<I, R>(items: I[], label: (i: I) => string, fn: (i: I) => Promise<R>): Promise<{ ok: R[]; failed: string[] }> {
+  const outcomes = await Promise.allSettled(items.map(fn));
+  const ok: R[] = [];
+  const failed: string[] = [];
+  outcomes.forEach((o, i) => {
+    if (o.status === "fulfilled") ok.push(o.value);
+    else failed.push(`${label(items[i]!)}: ${o.reason instanceof Error ? o.reason.message : String(o.reason)}`);
+  });
+  if (items.length > 0 && ok.length === 0) throw new Error(`Every item failed. ${failed.join("; ")}`);
+  return { ok, failed };
+}
+
+function describeWithFailures(summary: string, failed: string[]): string {
+  return failed.length ? `${summary}; failed: ${failed.join("; ")}` : summary;
+}
+
+function isUnavailable(err: unknown): boolean {
+  return typeof err === "object" && err !== null && "isUnavailable" in err && (err as { isUnavailable: unknown }).isUnavailable === true;
+}

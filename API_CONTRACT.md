@@ -65,12 +65,18 @@ interface Twin { name: string; url: string | null; status: "alive" | "dead" | "a
 interface Killer { twin: string; category: KillerCategory; explanation: string; diedAround: string | null; evidence: Evidence[] }
 interface WhyNowVerdict {
   twin: string; category: KillerCategory; indicator: string;
-  then: { asOf: string; evidence: Evidence[] }; now: { evidence: Evidence[] };
+  then: { asOf: string; evidence: Evidence[] }; now: { asOf?: string /* only in backtests */; evidence: Evidence[] };
   verdict: "gone" | "weaker" | "still_alive" | "unclear";   // gone = green, weaker = yellow, still_alive = red, unclear = grey
   explanation: string;
-  insufficientEvidence?: boolean; // 🚧 B03 (Pietro): true → verdict is forced to "unclear" because THEN or NOW had no grounded quote
+  insufficientEvidence: boolean; // true → THEN or NOW had no grounded quote, so the verdict is forced to "unclear"
 }
-interface TwinSnapshot { url: string; asOf: string; tagline: string | null; priceTiers: { name: string; price: string }[]; teamSize: number | null; openJobs: number | null }
+interface TwinSnapshot {
+  url: string;                  // the twin's site (origin)
+  asOf: string;                 // when Time Machine captured the pages used
+  tagline: string | null; priceTiers: { name: string; price: string /* as written */ }[]; teamSize: number | null; openJobs: number | null;
+  sources: { url: string; acquiredAt: string | null }[];  // the captured pages read (home, /pricing, /about)
+  evidence: Evidence[];         // a quote from those pages for the facts
+}
 
 interface Tier { name: string; price: number; billing: "monthly" | "yearly" | "one_time"; description: string; rationale: string; evidence: Evidence[] }
 interface LaunchedTier extends Tier { productId: string; checkoutUrl: string }
@@ -126,7 +132,7 @@ StartupSummary & {
     launchPlan: LaunchPlan | null;
     launched: LaunchedTier[] | null;
     twinInvestors: TwinInvestorRow[] | null;
-    curves: TwinCurves | null;          // 🚧 Pietro (see /curves)
+    curves: TwinCurves | null;          // as of the last research run (see /curves)
   };
   deals: Deal[];
   matches: Match[];                       // with investorName
@@ -148,45 +154,62 @@ StartupSummary & {
 **✅ `POST /startups/:id/research/twins`** → `Twin[]` · event `twins_found`
 **✅ `POST /startups/:id/research/killers`** → `Killer[]` (needs twins) · event `killers_found`
 **✅ `POST /startups/:id/research/why-now`** → `WhyNowVerdict[]` (needs killers) · event `why_now_ready`
-**✅ `POST /startups/:id/research/history`** → `Record<string, TwinSnapshot[]>` (needs twins; very slow) · 🚧 will emit `history_progress`
+**✅ `POST /startups/:id/research/history`** body `{ force?: boolean }` → `Record<string /* twin name */, TwinSnapshot[]>` (needs twins; minutes). Resumes twin by twin: twins already stored are skipped unless `force` · event `history_progress` per twin
 **✅ `POST /startups/:id/research/twin-investors`** → `TwinInvestorRow[]` (Keenable SELECT, 20 s–1.5 min)
 
-**🚧 `POST /startups/:id/research/run`** (Pietro) body `{ steps?: ("twins"|"killers"|"why_now"|"history"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId }`. Runs every step in order in the background, skipping cached ones unless `force`.
+These single-step calls block until done, and each one recomputes its step. For the UI and scripts, prefer `research/run`.
 
-**🚧 `GET /jobs/:jobId`** (Pietro) →
+**✅ `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"history"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
+
+**✅ `GET /jobs/:jobId`** → `Job` (`404` after a server restart: jobs live in memory, results don't)
 ```json
-{ "id": "job_1", "status": "running", "steps": [
-  { "name": "twins", "status": "done" },
-  { "name": "killers", "status": "running" },
-  { "name": "why_now", "status": "queued" } ],
+{ "id": "job_1a2b3c4d", "kind": "research", "startupId": "…", "status": "running",
+  "steps": [
+    { "name": "twins",   "status": "skipped", "detail": "Already done (send force to redo)", "error": null },
+    { "name": "killers", "status": "done",    "detail": "4 killers; failed: Akili: overloaded", "error": null },
+    { "name": "why_now", "status": "running", "detail": null, "error": null },
+    { "name": "history", "status": "queued",  "detail": null, "error": null } ],
   "error": null, "startedAt": 1764756000000, "finishedAt": null }
 ```
-`status`: `queued | running | done | failed`; each step's `status`: `queued | running | done | skipped | failed`.
+Job `status`: `queued | running | done | failed`. Step `status`: `queued | running | done | skipped | failed`. `detail` is a short human summary; `error` is set when a step failed. A failed step stops the job; the steps after it become `skipped`.
 
-**🚧 `GET /startups/:id/curves`** (Pietro) → `TwinCurves`. F3, the twins' growth over time aligned to month 0, for moving the ghost trains with the slider:
+**✅ `GET /startups/:id/curves`** → `TwinCurves`. F3: the twins' growth over time, for moving the ghost trains with the slider. Computed from stored history, no API calls (`409` before twins exist). Month 0 is the month Time Machine first captured the twin's site (a public-launch proxy).
 ```json
 { "twins": [
   { "twin": "Pear Therapeutics", "status": "dead", "month0": "2019-01-01",
     "points": [
-      { "month": 0,  "asOf": "2019-01-14T00:00:00Z", "teamSize": 40, "openJobs": 12, "minPrice": 0, "trust": "reported", "source": "https://..." },
-      { "month": 24, "asOf": "2021-01-10T00:00:00Z", "teamSize": 220, "openJobs": 30, "minPrice": null, "trust": "estimated", "source": "https://..." } ],
-    "endMonth": 52 } ] }
+      { "month": 0,  "asOf": "2019-01-14T00:00:00Z", "teamSize": 40,  "openJobs": 12,  "minPrice": 0,    "currency": null, "tagline": "…", "trust": "reported", "source": "https://..." },
+      { "month": 24, "asOf": "2021-01-10T00:00:00Z", "teamSize": null, "openJobs": null, "minPrice": 2900, "currency": "$",  "tagline": "…", "trust": "reported", "source": "https://..." } ],
+    "endMonth": 54, "endTrust": "estimated" } ] }
 ```
-`trust`: `verified | filed | reported | estimated`. `endMonth` is `null` for twins still alive.
+- `trust`: `verified` (payment-provider revenue) · `filed` (official filings) · `reported` (the company's own pages) · `estimated` (our approximation). Points read from the twins' own sites are `reported`; `verified` isn't produced yet (no TrustMRR).
+- `minPrice` is in minor units in the twin's own currency (not converted): `0` = only a free plan listed, `null` = no price found.
+- `endMonth` is mid-year of the twin's end year (so `endTrust: "estimated"`), and `null` for twins still alive. Twins with no captured history have no curve.
 
-**🚧 `GET /startups/:id/compare`** (Pietro) → F12, us vs our twins at the same age:
+**✅ `GET /startups/:id/compare`** → F12: us vs our twins at the same age. Our month 0 is our first month with revenue on CREEM. `409` before our first sale.
 ```json
-{ "ourMonth": 2, "closestTwin": "MySeizureDiary",
-  "rows": [ { "twin": "Pear Therapeutics", "status": "dead", "theirsAtSameMonth": { "teamSize": 40, "minPrice": 0 }, "weAreAhead": true } ] }
+{ "ourMonth": 2, "ourMinPrice": 900, "closestTwin": "Pear Therapeutics",
+  "rows": [ { "twin": "Pear Therapeutics", "status": "dead",
+              "theirsAtSameMonth": { "month": 0, "asOf": "…", "teamSize": 40, "openJobs": 12, "minPrice": 900, "currency": "$", "tagline": "…", "trust": "reported", "source": "https://..." },
+              "stillAliveAtOurAge": true, "monthsLeftAtOurAge": 52, "priceGapPct": 0 } ] }
 ```
+- `theirsAtSameMonth` is the twin's latest point at or before our month (its first point if we're younger), or `null` if it has no curve.
+- `priceGapPct`: our lowest launched price vs theirs at that month, in percent (`+` = we charge more); currencies aren't converted.
+- `closestTwin`: the twin with the smallest price gap; `null` when no prices compare.
 
-**🚧 `GET /backtests`** (Pietro) → F6, cached replays "as of" a past date:
+**✅ `GET /backtests`** → `BacktestResult[]`. F6: cached replays of the method as of a past date.
 ```json
-[ { "id": "bt_1", "case": "Virtual office, as of 2021-01-01", "asOf": "2021-01-01",
-    "predicted": { "verdict": "still_alive", "killers": ["market_not_ready"], "explanation": "..." },
-    "actual": { "outcome": "Most shut down by 2023", "evidence": [ { "url": "https://...", "quote": "..." } ] },
-    "correct": true } ]
+[ { "id": "bt_1a2b3c4d", "asOf": "2021-01-01",
+    "case": { "name": "Teamflow", "oneLiner": "Virtual office for remote teams", "sector": "Remote work", "asOf": "2021-01-01" },
+    "predicted": { "risk": "high", "twins": ["…"], "killers": [ { "twin": "…", "category": "market_not_ready" } ],
+                   "verdicts": [ { "twin": "…", "category": "market_not_ready", "verdict": "still_alive" } ] },
+    "actual": { "outcome": "dead", "explanation": "…", "evidence": [ { "url": "https://...", "quote": "…" } ] },
+    "correct": true,
+    "limitations": ["…"], "ranAt": 1764756000000 } ]
 ```
+`outcome`: `dead | pivoted | acquired | alive | unknown`. `correct` is `true`/`false` (high risk vs died or pivoted, low risk vs survived or acquired), or `null` when the risk was medium or the outcome unknown. The "predicted" side uses only pages from before `asOf`; the "actual" side uses only pages from after it.
+
+**✅ `POST /backtests`** body `{ name, oneLiner, sector, country?, asOf: "YYYY-MM-DD" }` → `202 { jobId, job }`. Runs in the background (steps `twins`, `killers`, `why_now`, `outcome`; events `backtest_step`, then `backtest_done`). Re-running the same name and date replaces its result. Slow and paid: run before the demo, not on stage.
 
 ### Launch (Launcher)
 
@@ -316,9 +339,10 @@ The UI should ignore event types it doesn't know.
 | ✅ `killers_found` | `{ count }` | startup | Signs on dead tracks |
 | ✅ `why_now_ready` | `{ verdicts: { twin, category, verdict }[] }` | startup | Signals light up |
 | ✅ `killer_signal` | `{ twin, category, type, result: { url, title, summary, importance, publishedAt } \| null }` | startup | Storm cloud |
-| 🚧 `research_step` (Pietro) | `{ jobId, step, status: "running" \| "done" \| "skipped" \| "failed", error? }` | startup | Progress |
-| 🚧 `research_done` (Pietro) | `{ jobId, status: "done" \| "failed" }` | startup | Refetch `/startups/:id` |
-| 🚧 `history_progress` (Pietro) | `{ twin, done, total }` | startup | Progress |
+| ✅ `research_step` | `{ jobId, step, status: "running" \| "done" \| "skipped" \| "failed", detail?, error? }` | startup | Progress |
+| ✅ `research_done` | `{ jobId, status: "done" \| "failed", error }` | startup | Refetch `/startups/:id` |
+| ✅ `history_progress` | `{ twin, done, total, snapshots?, skipped?, error? }` | startup | Progress per twin |
+| ✅ `backtest_step` / `backtest_done` | same as `research_step` / `research_done` | — | Backtest progress |
 | 🚧 `real_deals_ready` (Matteo) | `{ fund, deals: number }` | investor | Departure board updates |
 | 🚧 `new_fund` (Matteo) | `{ fund, size, focus, url, matchedStartupIds }` | — | New station being built |
 

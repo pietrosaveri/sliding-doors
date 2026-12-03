@@ -1,5 +1,5 @@
 import * as z from "zod/v4";
-import type { KeenableClient, SearchResult } from "../clients/keenable.js";
+import { KeenableError, type FetchedPage, type KeenableClient, type SearchParams, type SearchResult } from "../clients/keenable.js";
 import { groundEvidence, type Evidence, type RetrievedDoc } from "../domain/evidence.js";
 import type { Llm } from "./llm.js";
 
@@ -9,6 +9,9 @@ import type { Llm } from "./llm.js";
  *
  * Every step searches with Keenable and lets Claude reason only over what was
  * retrieved; claims without a grounded quote are dropped.
+ *
+ * Every search can be pinned to a past date (`asOf`), so the same method can be
+ * replayed as it would have run back then (see backtest.ts).
  */
 export const KILLER_CATEGORIES = [
   "no_distribution_channel",
@@ -28,6 +31,11 @@ export interface StartupBrief {
   oneLiner: string;
   sector: string;
   country?: string;
+}
+
+/** Restricts a step to what the web said up to a date (ISO). */
+export interface AsOf {
+  asOf?: string;
 }
 
 const EvidenceSchema = z.object({
@@ -59,19 +67,38 @@ export interface WhyNowVerdict {
   category: KillerCategory;
   indicator: string;
   then: { asOf: string; evidence: Evidence[] };
-  now: { evidence: Evidence[] };
+  /** `asOf` is set only when "now" is a past date (backtests). */
+  now: { asOf?: string; evidence: Evidence[] };
   verdict: "gone" | "weaker" | "still_alive" | "unclear";
   explanation: string;
+  /** True when THEN or NOW had no grounded quote: the verdict is then forced to "unclear". */
+  insufficientEvidence: boolean;
 }
 
+/** A twin's own website at one moment, read with Keenable Time Machine. */
 export interface TwinSnapshot {
+  /** The twin's site (origin). */
   url: string;
+  /** When Keenable captured the newest page used for this snapshot (ISO). */
   asOf: string;
   tagline: string | null;
   priceTiers: { name: string; price: string }[];
   teamSize: number | null;
   openJobs: number | null;
+  /** The captured pages this snapshot was read from. */
+  sources: { url: string; acquiredAt: string | null }[];
+  evidence: Evidence[];
 }
+
+export interface TwinHistory {
+  snapshots: TwinSnapshot[];
+  /** Moments that gave no snapshot, and why (not captured, no stated facts, a failed call). */
+  skipped: { asOf: string | null; reason: string }[];
+}
+
+/** Pages read per twin and moment: home, pricing, about. */
+export const HISTORY_PATHS = ["", "/pricing", "/about"];
+const HISTORY_CHARS_PER_PAGE = 12_000;
 
 /** Up to n items spread across the list, always including the first and last. */
 export function pickEvenly<T>(items: T[], n: number): T[] {
@@ -87,17 +114,18 @@ export class Scout {
     private readonly llm: Llm,
   ) {}
 
-  async findTwins(brief: StartupBrief, maxTwins = 6): Promise<Twin[]> {
+  async findTwins(brief: StartupBrief, opts: AsOf & { maxTwins?: number } = {}): Promise<Twin[]> {
     const plan = await this.llm.json(
       z.object({ queries: z.array(z.string()).min(3).max(6) }),
       {
         system:
-          "You plan web searches to find startups that tried the same idea, or the same way of making money in the same market, years before. We care most about the ones that died, pivoted or were sold cheaply, because their stories teach the most. Write short, specific queries: shutdowns, bankruptcies, 'discontinued', post-mortems, layoffs, and the well-known players of the adjacent category (for example the business model one level up).",
+          "You plan web searches to find startups that tried the same idea, or the same way of making money in the same market, years before. We care most about the ones that died, pivoted or were sold cheaply, because their stories teach the most. Write short, specific queries: shutdowns, bankruptcies, 'discontinued', post-mortems, layoffs, and the well-known players of the adjacent category (for example the business model one level up)." +
+          asOfRule(opts.asOf),
         user: briefText(brief),
         effort: "low",
       },
     );
-    const results = await this.searchAll(plan.queries.map((query) => ({ query, mode: "pro" as const, maxResults: 8 })));
+    const results = await this.searchAll(plan.queries.map((query) => ({ query, mode: "pro" as const, maxResults: 8, ...pastOnly(opts.asOf) })));
 
     const extracted = await this.llm.json(
       z.object({
@@ -115,7 +143,8 @@ export class Scout {
       }),
       {
         system:
-          "From the search results only, list companies that tried an idea close to the startup's (same problem, or same business model in the same market). Put companies that died, pivoted or were sold first, and include at most two that are still operating. Exclude the startup itself, big incumbents, and anything not supported by the results. Every claim needs evidence copied from the results.",
+          "From the search results only, list companies that tried an idea close to the startup's (same problem, or same business model in the same market). Put companies that died, pivoted or were sold first, and include at most two that are still operating. Exclude the startup itself, big incumbents, and anything not supported by the results. Every claim needs evidence copied from the results." +
+          asOfRule(opts.asOf),
         user: `${briefText(brief)}\n\nSearch results:\n${formatResults(results)}`,
       },
     );
@@ -124,28 +153,31 @@ export class Scout {
     return extracted.twins
       .map((t) => ({ ...t, evidence: groundEvidence(t.evidence, docs) }))
       .filter((t) => t.evidence.length > 0)
-      .slice(0, maxTwins);
+      .slice(0, opts.maxTwins ?? 6);
   }
 
-  async findKillers(twin: Twin, brief: StartupBrief): Promise<Killer[]> {
+  async findKillers(twin: Twin, brief: StartupBrief, opts: AsOf = {}): Promise<Killer[]> {
     const results = await this.searchAll([
-      { query: `${twin.name} shut down why`, mode: "pro", maxResults: 6 },
-      { query: `${twin.name} post-mortem lessons`, mode: "pro", maxResults: 6 },
+      { query: `${twin.name} shut down why`, mode: "pro", maxResults: 6, ...pastOnly(opts.asOf) },
+      { query: `${twin.name} post-mortem lessons`, mode: "pro", maxResults: 6, ...pastOnly(opts.asOf) },
     ]);
     const extracted = await this.llm.json(
       z.object({
-        killers: z.array(
-          z.object({
-            category: z.enum(KILLER_CATEGORIES),
-            explanation: z.string().describe("One or two plain sentences"),
-            diedAround: z.string().nullable().describe("ISO date (YYYY-MM-DD) of the shutdown or failure, if stated"),
-            evidence: z.array(EvidenceSchema).min(1),
-          }),
-        ).max(3),
+        killers: z
+          .array(
+            z.object({
+              category: z.enum(KILLER_CATEGORIES),
+              explanation: z.string().describe("One or two plain sentences"),
+              diedAround: z.string().nullable().describe("ISO date (YYYY-MM-DD) of the shutdown or failure, if stated"),
+              evidence: z.array(EvidenceSchema).min(1),
+            }),
+          )
+          .max(3),
       }),
       {
         system:
-          "Explain why this company failed or stalled, using only the search results. Pick at most three causes from the fixed categories, most important first. If the results don't say why, return an empty list.",
+          "Explain why this company failed or stalled, using only the search results. Pick at most three causes from the fixed categories, most important first. If the results don't say why, return an empty list." +
+          asOfRule(opts.asOf),
         user: `Company: ${twin.name} (similar to: ${brief.oneLiner})\n\nSearch results:\n${formatResults(results)}`,
       },
     );
@@ -156,22 +188,30 @@ export class Scout {
   }
 
   /**
-   * Compares the killer's indicator as the web stood when the twin died with
-   * the web today. Uses Keenable's point-in-time search (`query_time`), which
-   * works without Time Machine access.
+   * Compares the killer's indicator as the web stood when the twin died (THEN)
+   * with the web today (NOW), or with the web at `opts.now` for a backtest.
+   * Uses Keenable's point-in-time search (`query_time`).
+   *
+   * A verdict needs a grounded quote on both sides; otherwise it is "unclear".
    */
-  async whyNow(killer: Killer, brief: StartupBrief, fallbackThen: string): Promise<WhyNowVerdict> {
+  async whyNow(killer: Killer, brief: StartupBrief, fallbackThen: string, opts: { now?: string } = {}): Promise<WhyNowVerdict> {
     const { indicator } = await this.llm.json(z.object({ indicator: z.string() }), {
       system:
         "Write one web search query that measures whether this cause of failure still holds in the market (e.g. reimbursement rules, pricing levels, adoption, regulation). It must make sense both in the past and today.",
       user: `Startup: ${brief.oneLiner}\nCause (${killer.category}): ${killer.explanation}`,
       effort: "low",
     });
-    const asOf = killer.diedAround ?? fallbackThen;
+    const then = earlier(killer.diedAround ?? fallbackThen, opts.now);
     const [thenResults, nowResults] = await Promise.all([
-      this.keenable.search({ query: indicator, mode: "pro", maxResults: 6, queryTime: asOf }),
-      this.keenable.search({ query: indicator, mode: "pro", maxResults: 6, publishedAfter: monthsAgo(18) }),
+      this.keenable.search({ query: indicator, mode: "pro", maxResults: 6, queryTime: then }),
+      this.keenable.search({
+        query: indicator,
+        mode: "pro",
+        maxResults: 6,
+        ...(opts.now ? pastOnly(opts.now) : { publishedAfter: monthsAgo(18) }),
+      }),
     ]);
+    const nowLabel = opts.now ? `web as of ${opts.now}` : "today";
     const judged = await this.llm.json(
       z.object({
         verdict: z.enum(["gone", "weaker", "still_alive", "unclear"]),
@@ -181,55 +221,100 @@ export class Scout {
       }),
       {
         system:
-          "Compare what the web said when the company died (THEN) with today (NOW) about one cause of failure. Say whether the cause is gone, weaker, still alive, or unclear. Quote both sides verbatim from the results.",
-        user: `Cause (${killer.category}): ${killer.explanation}\nIndicator: ${indicator}\n\nTHEN (web as of ${asOf}):\n${formatResults(thenResults)}\n\nNOW:\n${formatResults(nowResults)}`,
+          "Compare what the web said when the company died (THEN) with the later moment (NOW) about one cause of failure. Say whether the cause is gone, weaker, still alive, or unclear. Quote both sides verbatim from the results; if one side has nothing relevant, say unclear.",
+        user: `Cause (${killer.category}): ${killer.explanation}\nIndicator: ${indicator}\n\nTHEN (web as of ${then}):\n${formatResults(thenResults)}\n\nNOW (${nowLabel}):\n${formatResults(nowResults)}`,
       },
     );
+    const thenEvidence = groundEvidence(judged.thenEvidence, toDocs(thenResults));
+    const nowEvidence = groundEvidence(judged.nowEvidence, toDocs(nowResults));
+    const missing = [thenEvidence.length === 0 && "then", nowEvidence.length === 0 && "now"].filter(Boolean);
+    const insufficientEvidence = missing.length > 0;
     return {
       twin: killer.twin,
       category: killer.category,
       indicator,
-      then: { asOf, evidence: groundEvidence(judged.thenEvidence, toDocs(thenResults)) },
-      now: { evidence: groundEvidence(judged.nowEvidence, toDocs(nowResults)) },
-      verdict: judged.verdict,
-      explanation: judged.explanation,
+      then: { asOf: then, evidence: thenEvidence },
+      now: { ...(opts.now ? { asOf: opts.now } : {}), evidence: nowEvidence },
+      verdict: insufficientEvidence ? "unclear" : judged.verdict,
+      explanation: insufficientEvidence ? `Not enough sourced evidence for ${missing.join(" and ")} to judge this cause.` : judged.explanation,
+      insufficientEvidence,
     };
   }
 
   /**
-   * The twin's own pages as Keenable captured them over time (Time Machine,
-   * Early Access): positioning, prices and team size at a few moments.
+   * The twin's own site as Keenable captured it over time (Time Machine):
+   * positioning, prices and team size at up to `snapshots` moments spread over
+   * its captures. Each moment reads home, pricing and about together and costs
+   * one model call. Failures are recorded in `skipped`, never thrown, except
+   * when Time Machine itself is unavailable (no key, no access).
    */
-  async twinHistory(twin: Twin, paths: string[] = ["", "/pricing", "/about"], snapshots = 5): Promise<TwinSnapshot[]> {
-    if (!twin.url) return [];
-    const origin = new URL(twin.url).origin;
-    const history: TwinSnapshot[] = [];
-    for (const path of paths) {
-      const url = origin + path;
-      const versions = await this.keenable.timeMachineVersions(url, { collapse: "month" });
-      for (const asOf of pickEvenly(versions.map((v) => v.acquired_at).sort(), snapshots)) {
-        const [page] = await this.keenable.timeMachineFetch([url], asOf);
-        if (!page?.content) continue;
-        const facts = await this.llm.json(
-          z.object({
-            tagline: z.string().nullable(),
-            priceTiers: z.array(z.object({ name: z.string(), price: z.string() })),
-            teamSize: z.number().int().nullable(),
-            openJobs: z.number().int().nullable(),
-          }),
-          {
-            system: "Extract facts that are stated on this page. Use null or an empty list when the page doesn't say.",
-            user: `${url} as of ${asOf}:\n\n${page.content.slice(0, 20000)}`,
-            effort: "low",
-          },
-        );
-        history.push({ url, asOf, ...facts });
+  async twinHistory(
+    twin: Twin,
+    opts: { paths?: string[]; snapshots?: number; onSnapshot?: (s: TwinSnapshot | null) => void } = {},
+  ): Promise<TwinHistory> {
+    const history: TwinHistory = { snapshots: [], skipped: [] };
+    const origin = siteOrigin(twin.url);
+    if (!origin) return { ...history, skipped: [{ asOf: null, reason: "No website" }] };
+    const urls = (opts.paths ?? HISTORY_PATHS).map((p) => origin + p);
+
+    const listed = await Promise.all(urls.map((u) => this.keenable.timeMachineVersions(u, { collapse: "month" }).catch(rethrowIfUnavailable)));
+    // One moment per captured month, across all the pages.
+    const months = [...new Set(listed.flat().map((v) => v.acquired_at))].sort();
+    const moments = pickEvenly(dedupeByMonth(months), opts.snapshots ?? 5);
+    if (moments.length === 0) return { ...history, skipped: [{ asOf: null, reason: "Never captured by Time Machine" }] };
+
+    for (const asOf of moments) {
+      try {
+        const pages = (await this.keenable.timeMachineFetch(urls, asOf, HISTORY_CHARS_PER_PAGE)).filter((p) => p.status === "ok" && p.content);
+        const snapshot = pages.length ? await this.readSnapshot(origin, asOf, pages) : null;
+        if (snapshot) history.snapshots.push(snapshot);
+        else history.skipped.push({ asOf, reason: pages.length ? "No facts stated with a quote" : "No page captured" });
+        opts.onSnapshot?.(snapshot);
+      } catch (err) {
+        rethrowIfUnavailable(err);
+        history.skipped.push({ asOf, reason: err instanceof Error ? err.message : String(err) });
+        opts.onSnapshot?.(null);
       }
     }
-    return history.sort((a, b) => a.asOf.localeCompare(b.asOf));
+    history.snapshots = dedupeSnapshots(history.snapshots);
+    return history;
   }
 
-  private async searchAll(requests: Parameters<KeenableClient["search"]>[0][]): Promise<SearchResult[]> {
+  private async readSnapshot(origin: string, asOf: string, pages: FetchedPage[]): Promise<TwinSnapshot | null> {
+    const facts = await this.llm.json(
+      z.object({
+        tagline: z.string().nullable().describe("The site's main positioning line, verbatim"),
+        priceTiers: z.array(z.object({ name: z.string(), price: z.string().describe("Price as written, e.g. '$29/month' or 'Free'") })),
+        teamSize: z.number().int().nullable().describe("Only if the pages state a number of people"),
+        openJobs: z.number().int().nullable().describe("Only if the pages list open positions"),
+        evidence: z.array(EvidenceSchema).describe("One verbatim quote per fact above, from the page it came from"),
+      }),
+      {
+        system:
+          "Extract facts that these pages state about the company at that moment. Use null or an empty list when the pages don't say; never guess. Quote each fact verbatim with the page's URL.",
+        user: pages.map((p) => `URL: ${p.url}\nCaptured: ${p.acquired_at ?? asOf}\n\n${p.content}`).join("\n\n---\n\n"),
+        effort: "low",
+      },
+    );
+    const docs: RetrievedDoc[] = pages.map((p) => ({ url: p.url, text: p.content ?? "", capturedAt: p.acquired_at ?? null, publishedAt: p.published_at ?? null }));
+    const evidence = groundEvidence(facts.evidence, docs);
+    const stated = facts.tagline || facts.priceTiers.length || facts.teamSize !== null || facts.openJobs !== null;
+    // A snapshot whose facts have no quote on the page is dropped, like every other claim.
+    if (!stated || evidence.length === 0) return null;
+    const captured = pages.map((p) => p.acquired_at).filter((d): d is string => Boolean(d)).sort();
+    return {
+      url: origin,
+      asOf: captured[captured.length - 1] ?? asOf,
+      tagline: facts.tagline,
+      priceTiers: facts.priceTiers,
+      teamSize: facts.teamSize,
+      openJobs: facts.openJobs,
+      sources: pages.map((p) => ({ url: p.url, acquiredAt: p.acquired_at ?? null })),
+      evidence,
+    };
+  }
+
+  private async searchAll(requests: SearchParams[]): Promise<SearchResult[]> {
     const batches = await Promise.all(requests.map((r) => this.keenable.search(r).catch(() => [] as SearchResult[])));
     const seen = new Set<string>();
     return batches.flat().filter((r) => (seen.has(r.url) ? false : (seen.add(r.url), true)));
@@ -238,6 +323,19 @@ export class Scout {
 
 function briefText(b: StartupBrief): string {
   return `Startup: ${b.name}\nWhat it does: ${b.oneLiner}\nSector: ${b.sector}${b.country ? `\nCountry: ${b.country}` : ""}`;
+}
+
+/** Search parameters that keep results to what existed at `asOf`. */
+function pastOnly(asOf: string | undefined): Partial<SearchParams> {
+  return asOf ? { queryTime: asOf, publishedBefore: asOf } : {};
+}
+
+function asOfRule(asOf: string | undefined): string {
+  return asOf ? ` Pretend today is ${asOf}: use only what the results say, and nothing you know about later events.` : "";
+}
+
+function earlier(a: string, b: string | undefined): string {
+  return b && b < a ? b : a;
 }
 
 export function formatResults(results: SearchResult[]): string {
@@ -259,4 +357,31 @@ function monthsAgo(n: number): string {
   const d = new Date();
   d.setMonth(d.getMonth() - n);
   return d.toISOString().slice(0, 10);
+}
+
+function siteOrigin(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    return new URL(/^https?:\/\//.test(url) ? url : `https://${url}`).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the newest capture of each month. */
+function dedupeByMonth(sortedDates: string[]): string[] {
+  const byMonth = new Map<string, string>();
+  for (const d of sortedDates) byMonth.set(d.slice(0, 7), d);
+  return [...byMonth.values()];
+}
+
+/** Two moments can resolve to the same captures; keep one snapshot per capture date. */
+function dedupeSnapshots(snapshots: TwinSnapshot[]): TwinSnapshot[] {
+  const byDate = new Map(snapshots.map((s) => [s.asOf, s]));
+  return [...byDate.values()].sort((a, b) => a.asOf.localeCompare(b.asOf));
+}
+
+function rethrowIfUnavailable(err: unknown): never[] {
+  if (err instanceof KeenableError && err.isUnavailable) throw err;
+  return [];
 }
