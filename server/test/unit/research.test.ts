@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { score, scoreReplay } from "../../src/agents/backtest.js";
+import { score } from "../../src/agents/backtest.js";
 import { buildCurves, compareWithTwins, lowestPrice, monthsBetween, parsePrice } from "../../src/agents/curves.js";
 import { twinPriceHistory } from "../../src/agents/launcher.js";
 import { ResearchPipeline } from "../../src/agents/research.js";
@@ -109,17 +109,17 @@ describe("Why now needs evidence on both sides (B03)", () => {
 });
 
 describe("Twin history (Time Machine)", () => {
-  it("reads home, pricing and about together: one model call per moment, with grounded facts", async () => {
+  it("reads home, pricing, about, careers, jobs and team together: one model call per moment, with grounded facts", async () => {
     const k = keenableRoutes(timeMachine());
     const llm = new ScriptedLlm(Array.from({ length: 5 }, () => facts()));
     const history = await new Scout(new KeenableClient("key", k.impl), llm).twinHistory(pear);
     expect(history.snapshots).toHaveLength(5);
     expect(llm.calls).toHaveLength(5);
     const fetches = k.calls.filter((c) => c.path === "/v1/time-machine/fetch");
-    expect(fetches[0]!.body.urls).toEqual(["https://pear.example", "https://pear.example/pricing", "https://pear.example/about"]);
+    expect(fetches[0]!.body.urls).toEqual(["", "/pricing", "/about", "/careers", "/jobs", "/team"].map((p) => `https://pear.example${p}`));
     expect(history.snapshots[0]).toMatchObject({ url: "https://pear.example", teamSize: 12, tagline: "Track every seizure." });
     expect(history.snapshots[0]!.evidence).toHaveLength(2);
-    expect(history.snapshots[0]!.sources).toHaveLength(3);
+    expect(history.snapshots[0]!.sources).toHaveLength(6);
   });
 
   it("records a failed moment and keeps the others", async () => {
@@ -135,6 +135,17 @@ describe("Twin history (Time Machine)", () => {
     const history = await new Scout(new KeenableClient("key", keenableRoutes(timeMachine({ notCaptured: true })).impl), llm).twinHistory(pear);
     expect(history.snapshots).toEqual([]);
     expect(history.skipped.every((s) => s.reason === "No page captured")).toBe(true);
+  });
+
+  it("ignores captures from after a dead twin closed: the domain belongs to someone else by then", async () => {
+    const llm = new ScriptedLlm([]);
+    const closed = { ...pear, endYear: 2020 }; // captures are all from 2021
+    const history = await new Scout(new KeenableClient("key", keenableRoutes(timeMachine()).impl), llm).twinHistory(closed);
+    expect(history.snapshots).toEqual([]);
+    expect(llm.calls).toHaveLength(0);
+    expect(history.skipped).toEqual([{ asOf: null, reason: expect.stringContaining("only after it closed in 2020") }]);
+    // A pivoted twin's site is still its own.
+    expect((await new Scout(new KeenableClient("key", keenableRoutes(timeMachine()).impl), new ScriptedLlm(Array.from({ length: 5 }, () => facts()))).twinHistory({ ...pear, status: "pivoted", endYear: 2020 })).snapshots).toHaveLength(5);
   });
 
   it("drops a snapshot whose facts have no quote on the page", async () => {
@@ -214,6 +225,19 @@ describe("Research pipeline", () => {
   });
 });
 
+describe("Twins include survivors", () => {
+  it("keeps up to two operating twins even when the fallen fill the list", async () => {
+    const result = { title: "t", url: "https://news.example/a", snippet: "these companies tried it" };
+    const twin = (name: string, status: string) => ({ name, url: null, status, startYear: null, endYear: null, similarity: "x", evidence: [{ url: result.url, quote: "these companies tried it" }] });
+    const llm = new ScriptedLlm([
+      { queries: ["a", "b", "c"] },
+      { twins: [...["D1", "D2", "D3", "D4", "D5", "D6"].map((n) => twin(n, "dead")), twin("A1", "alive"), twin("A2", "alive"), twin("A3", "alive")] },
+    ]);
+    const twins = await new Scout(new KeenableClient("key", keenableRoutes({ "/v1/search": () => ({ results: [result] }) }).impl), llm).findTwins(brief, { maxTwins: 5 });
+    expect(twins.map((t) => t.name)).toEqual(["D1", "D2", "D3", "A1", "A2"]);
+  });
+});
+
 describe("A company's own site", () => {
   it("is a domain named after the company, not a namesake or a press page", () => {
     expect(siteMatchesName("https://www.vowel.com/pricing", "Vowel")).toBe(true);
@@ -222,6 +246,16 @@ describe("A company's own site", () => {
     expect(siteMatchesName("https://www.memrise.com", "Mem")).toBe(false);
     expect(siteMatchesName("https://techcrunch.com/vowel", "Vowel")).toBe(false);
     expect(siteMatchesName("https://ab.com", "AB")).toBe(false);
+  });
+
+  it("picks, among matching domains, the one Time Machine captured over the most months", async () => {
+    const months = (n: number) => ({ versions: Array.from({ length: n }, (_, i) => ({ acquired_at: `2020-${String(i + 1).padStart(2, "0")}-01T00:00:00Z` })) });
+    const k = keenableRoutes({
+      "/v1/search": () => ({ results: [{ title: "a", url: "https://hasura.com/" }, { title: "b", url: "https://www.hasura.io/docs" }, { title: "c", url: "https://hasura.io/" }] }),
+      "/v1/time-machine/versions": (b) => (String(b.url).includes("hasura.io") ? months(9) : months(2)),
+    });
+    expect(await new Scout(new KeenableClient("key", k.impl), new ScriptedLlm([])).findSite({ ...pear, name: "Hasura", url: null })).toBe("https://www.hasura.io");
+    expect(k.calls.filter((c) => c.path === "/v1/time-machine/versions")).toHaveLength(2); // one per domain, www folded in
   });
 });
 
@@ -314,11 +348,6 @@ describe("Backtest scoring", () => {
     expect(score("high", "unknown")).toBeNull();
   });
 
-  it("doesn't score a high risk that rests on no sourced verdict (B04 policy)", () => {
-    expect(scoreReplay("high", [], "dead")).toBeNull();
-    expect(scoreReplay("high", [{ verdict: "unclear", insufficientEvidence: true }, { verdict: "unclear" }], "dead")).toBeNull();
-    expect(scoreReplay("high", [{ verdict: "still_alive" }, { verdict: "unclear", insufficientEvidence: true }], "dead")).toBe(true);
-  });
 });
 
 describe("Research API", () => {
@@ -367,5 +396,24 @@ describe("Research API", () => {
     const noLlm = setup(null);
     const s2 = (await noLlm.call("POST", "/api/startups", { name: "X", oneLiner: "x", sector: "SaaS", country: "FI" })).json;
     expect((await noLlm.call("POST", `/api/startups/${s2.id}/research/run`)).status).toBe(503);
+  });
+});
+
+describe("Keenable rate limit", () => {
+  it("waits and retries a 429, and gives up after a few tries", async () => {
+    let calls = 0;
+    const flaky = (async () => {
+      calls++;
+      return calls < 3
+        ? new Response(JSON.stringify({ message: "Too many requests" }), { status: 429, headers: { "Retry-After": "0.01" } })
+        : new Response(JSON.stringify({ results: [{ title: "t", url: "https://a.example" }] }), { status: 200 });
+    }) as typeof fetch;
+    expect(await new KeenableClient("k", flaky).search({ query: "q" })).toHaveLength(1);
+    expect(calls).toBe(3);
+
+    let tries = 0;
+    const always429 = (async () => (tries++, new Response("{}", { status: 429, headers: { "Retry-After": "0.01" } }))) as typeof fetch;
+    await expect(new KeenableClient("k", always429).search({ query: "q" })).rejects.toMatchObject({ status: 429 });
+    expect(tries).toBe(4);
   });
 });

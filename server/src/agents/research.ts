@@ -1,10 +1,11 @@
 import type { KeenableClient } from "../clients/keenable.js";
 import { twinInvestorsQuery, type KeenableSelect } from "../clients/keenable-select.js";
+import { isMarketCause } from "../domain/deal.js";
 import { SkipStep, type StepContext } from "../jobs.js";
 import type { Startup, Store } from "../store.js";
 import { buildCurves, type TwinCurves } from "./curves.js";
 import type { Llm } from "./llm.js";
-import { Scout, type Killer, type StartupBrief, type Twin, type TwinSnapshot, type WhyNowVerdict } from "./scout.js";
+import { hasFallen, Scout, type Killer, type StartupBrief, type Twin, type TwinSnapshot, type WhyNowVerdict } from "./scout.js";
 
 /**
  * The research pipeline for one startup: twins → killers → why now → twins'
@@ -82,7 +83,7 @@ export class ResearchPipeline {
 
   /** Why the dead and pivoted twins failed. One twin failing doesn't lose the others. */
   async killers(startup: Startup): Promise<{ killers: Killer[]; failed: string[] }> {
-    const fallen = this.need<Twin[]>(startup, "twins").filter((t) => t.status === "dead" || t.status === "pivoted");
+    const fallen = this.need<Twin[]>(startup, "twins").filter(hasFallen);
     const { ok, failed } = await settle(fallen, (t) => t.name, (t) => this.scout.findKillers(t, brief(startup)));
     const killers = ok.flat();
     this.save(startup, "killers", killers);
@@ -91,7 +92,8 @@ export class ResearchPipeline {
   }
 
   async whyNow(startup: Startup): Promise<{ verdicts: WhyNowVerdict[]; failed: string[] }> {
-    const killers = this.need<Killer[]>(startup, "killers");
+    // A twin's own team or money problems are lessons, not market conditions: only market causes are judged.
+    const killers = this.need<Killer[]>(startup, "killers").filter((k) => isMarketCause(k.category));
     const twins = this.deps.store.getResearch<Twin[]>(startup.id, "twins") ?? [];
     const fallbackThen = (k: Killer) => `${twins.find((t) => t.name === k.twin)?.endYear ?? new Date().getFullYear() - 3}-06-01`;
     const { ok: verdicts, failed } = await settle(killers, (k) => `${k.twin} (${k.category})`, (k) => this.scout.whyNow(k, brief(startup), fallbackThen(k)));

@@ -52,6 +52,8 @@ export class KeenableError extends Error {
     message: string,
     readonly status: number,
     readonly code?: string,
+    /** For a 429: how long Keenable asked us to wait. */
+    readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "KeenableError";
@@ -139,7 +141,23 @@ export class KeenableClient {
     return this.request<T>("POST", path, body, headers);
   }
 
+  /**
+   * Keenable limits an organization to 10 requests a second. Research fires
+   * many searches at once, so a 429 waits as long as Keenable says (Retry-After,
+   * else 1 s, plus jitter) and retries, up to 4 times.
+   */
   private async request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.requestOnce<T>(method, path, body, headers);
+      } catch (err) {
+        if (!(err instanceof KeenableError) || err.status !== 429 || attempt >= 3) throw err;
+        await new Promise((r) => setTimeout(r, (err.retryAfterMs ?? 1000) + Math.random() * 500));
+      }
+    }
+  }
+
+  private async requestOnce<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
     const res = await this.fetchImpl(BASE_URL + path, {
       method,
       headers: {
@@ -161,7 +179,8 @@ export class KeenableClient {
       } catch {
         // keep the raw text
       }
-      throw new KeenableError(`Keenable ${method} ${path} failed (${res.status}): ${message}`, res.status, code);
+      const retryAfter = Number(res.headers.get("retry-after"));
+      throw new KeenableError(`Keenable ${method} ${path} failed (${res.status}): ${message}`, res.status, code, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : undefined);
     }
     return (text ? JSON.parse(text) : {}) as T;
   }

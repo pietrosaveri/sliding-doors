@@ -43,6 +43,15 @@ const EvidenceSchema = z.object({
   quote: z.string().describe("Words copied verbatim from that result's text, 8–200 characters"),
 });
 
+/**
+ * Twins whose story can hold a cause of failure: dead, pivoted, or acquired (often a
+ * distressed sale or rescue). A healthy acquisition gives no cause: the killer search
+ * returns nothing when the sources don't say why a company failed or stalled.
+ */
+export function hasFallen(t: Pick<Twin, "status">): boolean {
+  return t.status === "dead" || t.status === "pivoted" || t.status === "acquired";
+}
+
 export interface Twin {
   name: string;
   url: string | null;
@@ -96,9 +105,9 @@ export interface TwinHistory {
   skipped: { asOf: string | null; reason: string }[];
 }
 
-/** Pages read per twin and moment: home, pricing, about. */
-export const HISTORY_PATHS = ["", "/pricing", "/about"];
-const HISTORY_CHARS_PER_PAGE = 12_000;
+/** Pages read per twin and moment: home, pricing, about, and where team size and hiring show (careers, jobs, team). */
+export const HISTORY_PATHS = ["", "/pricing", "/about", "/careers", "/jobs", "/team"];
+const HISTORY_CHARS_PER_PAGE = 8_000;
 
 /** Up to n items spread across the list, always including the first and last. */
 export function pickEvenly<T>(items: T[], n: number): T[] {
@@ -119,7 +128,7 @@ export class Scout {
       z.object({ queries: z.array(z.string()).min(3).max(6) }),
       {
         system:
-          "You plan web searches to find startups that tried the same idea, or the same way of making money in the same market, years before. We care most about the ones that died, pivoted or were sold cheaply, because their stories teach the most. Write short, specific queries: shutdowns, bankruptcies, 'discontinued', post-mortems, layoffs, and the well-known players of the adjacent category (for example the business model one level up)." +
+          "You plan web searches to find startups that tried the same idea, or the same way of making money in the same market, years before. We care most about the ones that died, pivoted or were sold cheaply, because their stories teach the most. Write short, specific queries: shutdowns, bankruptcies, 'discontinued', post-mortems, layoffs, and the well-known players of the adjacent category (for example the business model one level up). Add one query for the companies still operating successfully with the same approach." +
           asOfRule(opts.asOf),
         user: briefText(brief),
         effort: "low",
@@ -143,24 +152,36 @@ export class Scout {
       }),
       {
         system:
-          "From the search results only, list companies that tried an idea close to the startup's (same problem, or same business model in the same market). Put companies that died, pivoted or were sold first, and include at most two that are still operating. Exclude the startup itself, big incumbents, and anything not supported by the results. Every claim needs evidence copied from the results." +
+          "From the search results only, list companies that tried an idea close to the startup's (same problem, or same business model in the same market). Put companies that died, pivoted or were sold first. Then include up to two that are still operating with the same approach, when the results show them: they show what works. Exclude the startup itself, big incumbents, and anything not supported by the results. Every claim needs evidence copied from the results." +
           asOfRule(opts.asOf),
         user: `${briefText(brief)}\n\nSearch results:\n${formatResults(results)}`,
       },
     );
 
     const docs = toDocs(results);
-    return extracted.twins
-      .map((t) => ({ ...t, evidence: groundEvidence(t.evidence, docs) }))
-      .filter((t) => t.evidence.length > 0)
-      .slice(0, opts.maxTwins ?? 6);
+    const grounded = extracted.twins.map((t) => ({ ...t, evidence: groundEvidence(t.evidence, docs) })).filter((t) => t.evidence.length > 0);
+    // Up to two survivors keep their place: they are the green signals next to the fallen.
+    const max = opts.maxTwins ?? 6;
+    const alive = grounded.filter((t) => t.status === "alive").slice(0, 2);
+    return [...grounded.filter((t) => t.status !== "alive").slice(0, max - alive.length), ...alive];
   }
 
   async findKillers(twin: Twin, brief: StartupBrief, opts: AsOf = {}): Promise<Killer[]> {
-    const results = await this.searchAll([
-      { query: `${twin.name} shut down why`, mode: "pro", maxResults: 6, ...pastOnly(opts.asOf) },
-      { query: `${twin.name} post-mortem lessons`, mode: "pro", maxResults: 6, ...pastOnly(opts.asOf) },
-    ]);
+    // Companies rarely "shut down" in those words: they go into administration, recall a product,
+    // vanish from the app stores or get bought. The sector keeps short names unambiguous.
+    const searched = await this.searchAll(
+      [
+        `${twin.name} shut down why`,
+        `${twin.name} post-mortem lessons`,
+        `${twin.name} ${brief.sector} bankruptcy administration liquidation recall`,
+        `${twin.name} ${brief.sector} closed discontinued acquired layoffs`,
+      ].map((query) => ({ query, mode: "pro" as const, maxResults: 6, ...pastOnly(opts.asOf) })),
+    );
+    // The sourced quotes that made it a twin often say how it ended: they count as results too.
+    const known = twin.evidence
+      .filter((e) => !searched.some((r) => r.url === e.url))
+      .map((e) => ({ title: `${twin.name} (found while looking for twins)`, url: e.url, snippet: e.quote }));
+    const results = [...searched, ...known];
     const extracted = await this.llm.json(
       z.object({
         killers: z
@@ -202,8 +223,15 @@ export class Scout {
       effort: "low",
     });
     const then = earlier(killer.diedAround ?? fallbackThen, opts.now);
+    // THEN: the web as it stood (query_time) is thin for old dates, because most old pages were
+    // crawled later. Live runs also read pages published before the date: still what was said then.
+    // Backtests keep only pages both published and captured before it.
+    const thenSearch = (extra: Partial<SearchParams>) => this.keenable.search({ query: indicator, mode: "pro", maxResults: 6, ...extra }).catch(() => []);
     const [thenResults, nowResults] = await Promise.all([
-      this.keenable.search({ query: indicator, mode: "pro", maxResults: 6, queryTime: then }),
+      Promise.all([thenSearch({ queryTime: then }), opts.now ? [] : thenSearch({ publishedBefore: then })]).then(([a, b]) => [
+        ...a,
+        ...b.filter((r) => !a.some((x) => x.url === r.url)),
+      ]),
       this.keenable.search({
         query: indicator,
         mode: "pro",
@@ -259,9 +287,15 @@ export class Scout {
 
     const listed = await Promise.all(urls.map((u) => this.keenable.timeMachineVersions(u, { collapse: "month" }).catch(rethrowIfUnavailable)));
     // One moment per captured month, across all the pages.
-    const months = [...new Set(listed.flat().map((v) => v.acquired_at))].sort();
+    const captured = [...new Set(listed.flat().map((v) => v.acquired_at))].sort();
+    // A dead company's domain is often taken over by someone else: captures from after
+    // its end year are not its site.
+    const months = twin.status === "dead" && twin.endYear ? captured.filter((at) => Number(at.slice(0, 4)) <= twin.endYear!) : captured;
     const moments = pickEvenly(dedupeByMonth(months), opts.snapshots ?? 5);
-    if (moments.length === 0) return { ...history, skipped: [{ asOf: null, reason: "Never captured by Time Machine" }] };
+    if (moments.length === 0) {
+      const reason = captured.length ? `Captured only after it closed in ${twin.endYear} (the domain no longer belongs to it)` : "Never captured by Time Machine";
+      return { ...history, skipped: [{ asOf: null, reason }] };
+    }
 
     for (const asOf of moments) {
       try {
@@ -283,12 +317,22 @@ export class Scout {
   /**
    * Finds a twin's own website when research didn't give one: a search result
    * counts only if its domain is the twin's name (vowel.com for "Vowel"), so
-   * press and directory pages never pass for the company's site.
+   * press and directory pages never pass for the company's site. When several
+   * domains match (hasura.com and hasura.io), the one Time Machine captured over
+   * the most months wins: that is where the company actually lived.
    */
   async findSite(twin: Twin): Promise<string | null> {
     const results = await this.keenable.search({ query: `${twin.name} official website`, maxResults: 10 }).catch(() => [] as SearchResult[]);
-    const hit = results.find((r) => siteMatchesName(r.url, twin.name));
-    return hit ? siteOrigin(hit.url) : null;
+    const byHost = new Map<string, string>();
+    for (const r of results.filter((r) => siteMatchesName(r.url, twin.name))) {
+      const origin = siteOrigin(r.url);
+      if (origin) byHost.set(new URL(origin).hostname.replace(/^www\./, ""), byHost.get(new URL(origin).hostname.replace(/^www\./, "")) ?? origin);
+    }
+    const origins = [...byHost.values()];
+    if (origins.length <= 1) return origins[0] ?? null;
+    const months = await Promise.all(origins.map((o) => this.keenable.timeMachineVersions(o, { collapse: "month" }).then((v) => v.length, () => -1)));
+    // Ties keep the search order.
+    return origins[months.indexOf(Math.max(...months))]!;
   }
 
   private async readSnapshot(origin: string, asOf: string, pages: FetchedPage[]): Promise<TwinSnapshot | null> {
@@ -296,8 +340,8 @@ export class Scout {
       z.object({
         tagline: z.string().nullable().describe("The site's main positioning line, verbatim"),
         priceTiers: z.array(z.object({ name: z.string(), price: z.string().describe("Price as written, e.g. '$29/month' or 'Free'") })),
-        teamSize: z.number().int().nullable().describe("Only if the pages state a number of people"),
-        openJobs: z.number().int().nullable().describe("Only if the pages list open positions"),
+        teamSize: z.number().int().nullable().describe("Only if a page states a number of people (e.g. 'a team of 40', '120+ employees')"),
+        openJobs: z.number().int().nullable().describe("Only if a careers or jobs page lists open positions: count the listed roles, or use the number it states"),
         evidence: z.array(EvidenceSchema).describe("One verbatim quote per fact above, from the page it came from"),
       }),
       {
