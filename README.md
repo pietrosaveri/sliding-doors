@@ -4,7 +4,7 @@ Startups learn how to sell from the startups that came before them, and get fund
 
 - **Founders** get their historical twins (who tried this before, what killed them, whether that is still true today), a price plan turned into a real CREEM store, and verified traction.
 - **Investors** get alerts the day a startup's verified CREEM revenue crosses their thesis, anonymous profiles until both sides say yes, and repayment through a CREEM revenue split.
-- **Investors** hold one **ticket** per startup: their pass onto its train. It is stamped with what each action was worth: the intro fare in CREEM Customer Credits (refunded if the founder declines), then the money they invest. Their AI agent pays 1 credit per query.
+- **Founders and investors** can send tickets to each other. Each side spends its monthly allowance before using CREEM credits, and founders spend earned tickets first. A reply settles the ticket. If nobody answers in seven days, the sender gets their fare back. An investor's agent pays 1 credit per query.
 
 See [PLAN.md](PLAN.md) for the full plan.
 
@@ -27,11 +27,11 @@ npm run seed                                # demo world on the real CREEM test 
 cd ../web && npm install && npm run dev     # UI
 ```
 
-Give investors credits (if they have none): `cd server && npm run credits`.
+Check that both sides have tickets in their wallets. Use `cd server && npm run credits` to top up demo investors or buy packs through either wallet's checkout endpoint.
 
 Fire a live sale during the demo: `POST /api/startups/:id/demo-sale` (the UI's button), or by hand `cd server && npm run buy -- <checkout-url>`. Both complete a CREEM test-card purchase in a headless browser, installed once with `npx playwright install chromium`.
 
-Rehearse again from a clean state: `POST /api/demo/reset` (removes splits, deals and tickets; keeps research, products, investors and credits).
+To rehearse a timeout, call `POST /api/demo/expire-tickets` in test mode. To rehearse again from a clean state, call `POST /api/demo/reset` (removes splits, deals and tickets; keeps research, products, investors and credits).
 
 ## What each integration does
 
@@ -41,11 +41,11 @@ Rehearse again from a clean state: `POST /api/demo/reset` (removes splits, deals
 | **Launcher** (`launcher.ts`) | Price tiers from twins + competitors → real products and checkouts | `products.create`, `checkouts.create` | search |
 | **Watcher** (`watcher.ts`) | Every sale → verified traction → thesis checks → split payouts | webhooks (HTTP or pull mode), `stats.getSummary`, `subscriptions.search` | |
 | **Killer watch** (`monitors.ts`) | Alerts when a cause that killed a twin comes back | | Monitors (SDK): signed webhooks when deployed, `results()` pulled every minute locally |
-| **Matchmaker** (`matchmaker.ts`) | Threshold alerts, anonymous profiles, double consent (the intro issues the investor's ticket; fare 10 credits, refunded on decline), twins' investors, funds' real deals | Customer Credits (via the ticket desk) | SELECT (MCP) |
+| **Matchmaker** (`matchmaker.ts`) | Threshold alerts, anonymous profiles, double consent and tickets in both directions, twins' investors, funds' real deals | Customer Credits (via the ticket desk) | SELECT (MCP) |
 | **Dealmaker** (`dealmaker.ts`) | Revenue-share split for 1–9 investors (+ platform cut), payouts, removal at the cap | `splits.create/retrieve/delete` | |
 | **Wallet / agent desk** (`agent-desk.ts`) | Investors' credit wallet: packs, ticket fares, paid API for their agents | Customer Credits (`createAccount`, `creditAccount`, `debitAccount`, balance), one-time product + checkout on our store | |
 
-Platform setup: every startup that joins gets its own CREEM sandbox store (`POST /v1/sandboxes`) with a webhook on it, and the platform has its own store that sells credit packs and receives its cut of splits (`server/src/platform.ts`).
+Platform setup: every startup that joins gets its own CREEM sandbox store (`POST /v1/sandboxes`) with a webhook on it, and the platform has its own store that sells credit packs and Season tickets and receives its cut of splits (`server/src/platform.ts`).
 
 Claude (`claude-opus-5-5`, structured outputs, server-side refusal fallback) does the reasoning in Scout and Launcher. Every claim it stores must quote a page Keenable returned, or it is dropped (`server/src/domain/evidence.ts`).
 

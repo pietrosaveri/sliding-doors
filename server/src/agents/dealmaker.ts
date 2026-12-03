@@ -1,6 +1,7 @@
 import { ConflictError, NotFoundError } from "../domain/errors.js";
 import type { CreemGateway } from "../clients/creem-gateway.js";
 import { payoutFor, repaymentState, splitRecipients, type DealTerms, type Participation, type Payment } from "../domain/deal.js";
+import { stampTicket } from "../domain/ticket.js";
 import type { DealRecord, Startup, Store } from "../store.js";
 import { codename } from "./matchmaker.js";
 
@@ -38,7 +39,10 @@ export class Dealmaker {
     });
     // Each investor's ticket for this train is stamped with the money they put in.
     for (const p of participants) {
-      this.store.stampTicket(p.investor.id, startup.id, { action: "invest", by: "investor", credits: 0, amount: Math.round(terms.amount * p.weight), ref: deal.id }, "boarded");
+      const ticket = this.store.getTicket(p.investor.id, startup.id);
+      if (ticket?.status === "boarded") {
+        this.store.saveTicket(stampTicket(ticket, "invest", Date.now(), { amount: Math.round(terms.amount * p.weight), id: deal.id }));
+      }
     }
     this.store.emit("deal_opened", { dealId: deal.id, terms, splitId: split.id, recipients: deal.recipients }, { startupId: startup.id });
     return deal;

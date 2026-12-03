@@ -42,7 +42,11 @@ describe("demo actors and privacy (B02)", () => {
     store.saveTraction(startup.id, { currency: "EUR", mrr: 900, activeSubscriptions: 1, customers: 1, totalRevenue: 900, growthPct: null, churnPct: 0, series: [] });
     store.saveResearch(startup.id, "launch_plan", { positioning: startup.oneLiner, tiers: [] });
     store.saveResearch(startup.id, "launched", [{ name: startup.name, checkoutUrl: `https://checkout.test/${startup.creemStoreId}` }]);
-    store.stampTicket(rival.id, startup.id, { action: "intro", by: "investor", credits: 10, amount: 0, ref: "private_debit" }, "boarded");
+    store.insertTicket({
+      id: "ticket_rival", investorId: rival.id, startupId: startup.id, status: "boarded",
+      direction: "investor_to_startup", paidWith: "credits", expiresAt: null,
+      stamps: [{ action: "intro", by: "investor", credits: 10, amount: 0, ref: "private_debit", at: Date.now() }],
+    });
     store.emit("startup_joined", { name: startup.name, sector: startup.sector }, { startupId: startup.id });
     store.emit("store_launched", { tiers: [{ name: startup.name, price: 900 }] }, { startupId: startup.id });
     store.emit("matched", { startupName: startup.name, investorName: rival.name }, { startupId: startup.id, investorId: rival.id });

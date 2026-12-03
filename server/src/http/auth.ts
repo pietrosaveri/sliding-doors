@@ -105,6 +105,10 @@ export function canSeeStartup(store: Store, actor: Actor | null, startupId: stri
     : store.getMatch(actor.id, startupId)?.status === "matched";
 }
 
+export function canSeeStartupName(store: Store, actor: Actor | null, startupId: string): boolean {
+  return canSeeStartup(store, actor, startupId) || (actor?.role === "investor" && store.hasInvited(actor.id, startupId));
+}
+
 /** Anonymous event payloads are allowlisted: unknown/new fields never leak. */
 function anonymousPayload(event: AppEvent): Record<string, unknown> {
   const payload = (event.payload && typeof event.payload === "object" ? event.payload : {}) as Record<string, unknown>;
@@ -117,7 +121,10 @@ function anonymousPayload(event: AppEvent): Record<string, unknown> {
     twins_found: ["count"],
     killers_found: ["count"],
     intro_requested: ["ticketId", "credits"],
-    intro_declined: ["refundedCredits"],
+    intro_declined: ["refundedCredits", "direction"],
+    invite_sent: ["ticketId", "startupName"],
+    invite_declined: ["direction"],
+    ticket_returned: ["ticketId", "direction", "paidWith"],
     demo_reset: ["deletedSplits"],
   };
   return Object.fromEntries((fields[event.type] ?? []).filter((key) => key in payload).map((key) => [key, payload[key]]));
@@ -143,6 +150,7 @@ export function eventFor(store: Store, actor: Actor | null, event: AppEvent): Ap
     return event.investorId ? event : null;
   }
   if (ownsStartup) return event;
+  if (["credits_granted", "plan_changed", "tickets_earned"].includes(event.type)) return null;
   if (!canSeeStartup(store, actor, event.startupId)) return { ...event, payload: anonymousPayload(event) };
 
   if (actor.role === "investor" && ["deal_opened", "split_payout"].includes(event.type)) {
@@ -172,6 +180,6 @@ export function eventsFor(store: Store, actor: Actor | null, after = 0, limit = 
   return visible;
 }
 
-export function anonymousStartup<T extends { id: string }>(startup: T) {
-  return { ...startup, name: null, oneLiner: null, creemStoreId: null, codename: codename(startup.id) };
+export function anonymousStartup<T extends { id: string; name: string }>(startup: T, revealName = false) {
+  return { ...startup, name: revealName ? startup.name : null, oneLiner: null, creemStoreId: null, codename: codename(startup.id) };
 }

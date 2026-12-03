@@ -7,7 +7,7 @@ import type { CreemGateway } from "../clients/creem-gateway.js";
 import { KeenableError, type KeenableClient } from "../clients/keenable.js";
 import { DealValidationError, proposeTerms, repaymentState, riskFromWhyNow, type RiskLevel } from "../domain/deal.js";
 import type { Thesis } from "../domain/thesis.js";
-import { FARES, ticketValue } from "../domain/ticket.js";
+import { ticketView } from "../domain/ticket.js";
 import { Dealmaker } from "../agents/dealmaker.js";
 import type { LaunchPlan } from "../agents/launcher.js";
 import type { Llm } from "../agents/llm.js";
@@ -16,7 +16,7 @@ import type { Killer, Twin, WhyNowVerdict } from "../agents/scout.js";
 import { MissingResearchError } from "../agents/research.js";
 import { Watcher } from "../agents/watcher.js";
 import type { KillerWatch } from "../agents/monitors.js";
-import { CREDITS_PER_PACK, InsufficientCreditsError, UnauthorizedError, type AgentDesk } from "../agents/agent-desk.js";
+import { InsufficientCreditsError, UnauthorizedError, type AgentDesk } from "../agents/agent-desk.js";
 import { verifyCreemSignature } from "../clients/creem.js";
 import type { KeenableSelect } from "../clients/keenable-select.js";
 import type { AppEvent, Startup, Store } from "../store.js";
@@ -25,7 +25,9 @@ import { HttpError, requireStartup } from "./helpers.js";
 import { registerResearchRoutes } from "./routes/research.js";
 import { claudeConductorFromEnv, registerVoiceRoutes } from "./routes/voice.js";
 import { register as registerMarketRoutes } from "./routes/market.js";
-import { ActorError, actorFor, actorMiddleware, anonymousStartup, canSeeStartup, eventFor, eventsFor } from "./auth.js";
+import { ActorError, actorFor, actorMiddleware, anonymousStartup, canSeeStartup, canSeeStartupName, eventFor, eventsFor } from "./auth.js";
+import { OpenTicketError, TicketDesk } from "../agents/ticket-desk.js";
+import { registerTicketRoutes } from "./routes/tickets.js";
 import { registerDemoRoutes } from "./routes/demo.js";
 import { testPurchase, type TestPurchase } from "../clients/test-card.js";
 import { ConflictError, NotFoundError } from "../domain/errors.js";
@@ -46,6 +48,7 @@ export interface AppDeps {
   /** Paid API for investors' agents (CREEM Customer Credits on the platform store). */
   agentDesk?: AgentDesk | null;
   platformWebhookSecret?: string | null;
+  ticketTtlHours?: number;
   newSandbox?: () => Promise<Sandbox>;
   /** Enable once the UI sends X-Actor. Defaults to REQUIRE_ACTOR=true in the environment. */
   requireActor?: boolean;
@@ -56,6 +59,7 @@ export interface AppDeps {
 export function createApp(deps: AppDeps) {
   const { store, creem, keenable, llm } = deps;
   const matchmaker = new Matchmaker(store);
+  const ticketDesk = new TicketDesk(store, deps.agentDesk ?? null, deps.ticketTtlHours);
   const dealmaker = new Dealmaker(store, creem);
   const watcher = new Watcher(store, creem, matchmaker, dealmaker);
   const newSandbox = deps.newSandbox ?? (() => createSandbox());
@@ -71,6 +75,7 @@ export function createApp(deps: AppDeps) {
     if (err instanceof MissingResearchError) return c.json({ error: err.message }, 409);
     if (err instanceof z.ZodError) return c.json({ error: "Invalid request", issues: err.issues }, 400);
     if (err instanceof DealValidationError) return c.json({ error: err.message }, 400);
+    if (err instanceof OpenTicketError) return c.json({ error: err.message, ticket: ticketView(err.ticket) }, 409);
     if (err instanceof ConflictError) return c.json({ error: err.message }, 409);
     if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
     if (err instanceof UnauthorizedError) return c.json({ error: err.message }, 401);
@@ -103,7 +108,9 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/startups", (c) => c.json(store.listStartups().map((startup) => {
     const summary = publicStartup(startup);
-    return canSeeStartup(store, actorFor(c), startup.id) ? summary : anonymousStartup(summary);
+    const actor = actorFor(c);
+    if (canSeeStartup(store, actor, startup.id)) return summary;
+    return anonymousStartup(summary, canSeeStartupName(store, actor, startup.id));
   })));
 
   app.get("/api/startups/:id", (c) => {
@@ -123,13 +130,13 @@ export function createApp(deps: AppDeps) {
       },
       deals: store.listDeals(startup.id).map((d) => dealmaker.summary(d)),
       matches: store.listMatchesForStartup(startup.id).map((m) => ({ ...m, investorName: store.getInvestor(m.investorId)?.name })),
-      tickets: store.listTicketsForStartup(startup.id).map((t) => ({ ...t, value: ticketValue(t.stamps) })),
+      tickets: store.listTicketsForStartup(startup.id).map(ticketView),
     };
     const actor = actorFor(c);
     if (!actor || (actor.role === "founder" && actor.id === startup.id)) return c.json(detail);
     const visible = canSeeStartup(store, actor, startup.id);
     return c.json({
-      ...(visible ? detail : anonymousStartup(detail)),
+      ...(visible ? detail : anonymousStartup(detail, canSeeStartupName(store, actor, startup.id))),
       // Research, pricing descriptions and checkout URLs can identify the startup.
       research: visible ? detail.research : Object.fromEntries(Object.keys(detail.research).map((key) => [key, null])),
       matches: actor.role === "investor" ? detail.matches.filter((m) => m.investorId === actor.id).map(({ investorName: _name, ...m }) => m) : [],
@@ -191,39 +198,12 @@ export function createApp(deps: AppDeps) {
         .filter((m) => m.matches || m.status !== "none")
         .map((m) => {
           const ticket = store.getTicket(investorId, m.startupId);
-          return { status: m.status, check: m.check, profile: matchmaker.profileFor(investorId, m.startupId), ticket: ticket && { ...ticket, value: ticketValue(ticket.stamps) } };
+          return { status: m.status, check: m.check, profile: matchmaker.profileFor(investorId, m.startupId), ticket: ticket && ticketView(ticket) };
         }),
     );
   });
 
-  /**
-   * Boarding a startup's train: a new intro request issues the investor's ticket
-   * for it, paid with FARES.intro credits when the wallet is running (402 without enough).
-   */
-  app.post("/api/investors/:id/intro", async (c) => {
-    const investorId = c.req.param("id");
-    const { startupId } = z.object({ startupId: z.string() }).parse(await c.req.json());
-    const desk = deps.agentDesk;
-    if (!desk || !matchmaker.introIsNew(investorId, startupId)) return c.json(matchmaker.requestIntro(investorId, startupId));
-    const ref = await desk.spend(investorId, FARES.intro, `intro:${startupId}`);
-    return c.json(matchmaker.requestIntro(investorId, startupId, { credits: FARES.intro, ref }));
-  });
-
-  /** The founder's answer. A declined intro gives the investor their credits back. */
-  app.post("/api/startups/:id/intro/respond", async (c) => {
-    const startupId = c.req.param("id");
-    const { investorId, accept } = z.object({ investorId: z.string(), accept: z.boolean() }).parse(await c.req.json());
-    const refund = accept ? null : matchmaker.fareToRefund(investorId, startupId);
-    if (refund?.ref && deps.agentDesk) await deps.agentDesk.giveBack(investorId, refund.credits, refund.ref, `intro_declined:${startupId}`);
-    return c.json(matchmaker.respond(investorId, startupId, accept));
-  });
-
-  /** The investor's tickets: one per startup train, with what each is worth so far. */
-  app.get("/api/investors/:id/tickets", (c) => {
-    const investorId = c.req.param("id");
-    if (!store.getInvestor(investorId)) throw new HttpError(404, "Unknown investor");
-    return c.json(store.listTicketsForInvestor(investorId).map((t) => ({ ...t, codename: codename(t.startupId), value: ticketValue(t.stamps) })));
-  });
+  registerTicketRoutes(app, store, ticketDesk, deps.agentDesk ?? null, deps.creemMode === "test");
 
   // ---------- deals (Dealmaker) ----------
 
@@ -269,15 +249,7 @@ export function createApp(deps: AppDeps) {
     return c.json({ missing: (await dealmaker.verifySplits(startup)).map((d) => d.id) });
   });
 
-  // ---------- wallet: investors buy CREEM credits for ticket fares and agent queries ----------
-
-  app.post("/api/investors/:id/credits/checkout", async (c) => c.json({ checkoutUrl: await requireDesk(deps.agentDesk).checkoutFor(c.req.param("id")) }));
-
-  /** The investor's credit wallet and what each action costs. */
-  app.get("/api/investors/:id/wallet", async (c) => {
-    if (!store.getInvestor(c.req.param("id"))) throw new HttpError(404, "Unknown investor");
-    return c.json({ credits: await requireDesk(deps.agentDesk).credits(c.req.param("id")), fares: FARES, perPack: CREDITS_PER_PACK });
-  });
+  // ---------- investor agent API ----------
 
   app.post("/api/investors/:id/agent-key", (c) => c.json({ token: requireDesk(deps.agentDesk).mintToken(c.req.param("id")) }, 201));
 
@@ -351,7 +323,7 @@ export function createApp(deps: AppDeps) {
     });
   });
 
-  return { app, watcher, matchmaker, dealmaker, jobs, market };
+  return { app, watcher, matchmaker, dealmaker, ticketDesk, jobs, market };
 }
 
 // ---------- inputs ----------

@@ -3,9 +3,10 @@ import { EventEmitter } from "node:events";
 import type { SQLInputValue } from "node:sqlite";
 import type { Db } from "./db.js";
 import type { DealTerms } from "./domain/deal.js";
-import type { Ticket, TicketStamp, TicketStatus } from "./domain/ticket.js";
+import type { Ticket, TicketDirection, TicketPayment, TicketStamp } from "./domain/ticket.js";
 import type { Thesis, ThesisCheck } from "./domain/thesis.js";
 import type { Traction } from "./domain/traction.js";
+import type { WalletOwner } from "./domain/plans.js";
 
 export interface Startup {
   id: string;
@@ -34,6 +35,13 @@ export interface MatchRecord {
   matches: boolean;
   check: ThesisCheck;
   status: MatchStatus;
+}
+
+interface SeasonSubscription {
+  id: string;
+  owner: WalletOwner | null;
+  expiresAt: number | null;
+  eventAt: number | null;
 }
 
 export type DealStatus = "active" | "repaid" | "split_missing";
@@ -154,35 +162,123 @@ export class Store {
   // --- tickets ---
 
   getTicket(investorId: string, startupId: string): Ticket | null {
-    const row = this.row<TicketRow>("SELECT * FROM tickets WHERE investor_id = ? AND startup_id = ?", investorId, startupId);
+    const row = this.row<TicketRow>(
+      "SELECT * FROM tickets WHERE investor_id = ? AND startup_id = ? AND status != 'issuing' ORDER BY rowid DESC LIMIT 1",
+      investorId, startupId,
+    );
     return row ? toTicket(row) : null;
   }
 
-  /** Adds a stamp to the investor's ticket for this startup (issuing it on first use) and sets its status. */
-  stampTicket(investorId: string, startupId: string, stamp: Omit<TicketStamp, "at">, status: TicketStatus): Ticket {
-    const current = this.getTicket(investorId, startupId);
-    const ticket: Ticket = {
-      id: current?.id ?? randomUUID(),
-      investorId,
-      startupId,
-      status,
-      stamps: [...(current?.stamps ?? []), { ...stamp, at: Date.now() }],
-    };
-    this.db
-      .prepare(
-        `INSERT INTO tickets (id, investor_id, startup_id, status, stamps, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(investor_id, startup_id) DO UPDATE SET status = excluded.status, stamps = excluded.stamps, updated_at = excluded.updated_at`,
-      )
-      .run(ticket.id, investorId, startupId, status, JSON.stringify(ticket.stamps), Date.now());
-    return ticket;
+  getIssuingTicket(investorId: string, startupId: string): Ticket | null {
+    const row = this.row<TicketRow>("SELECT * FROM tickets WHERE investor_id = ? AND startup_id = ? AND status = 'issuing'", investorId, startupId);
+    return row ? toTicket(row) : null;
+  }
+
+  insertTicket(ticket: Ticket, issuing = false): void {
+    this.db.prepare(`
+      INSERT INTO tickets (id, investor_id, startup_id, direction, paid_with, status, expires_at, stamps, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(ticket.id, ticket.investorId, ticket.startupId, ticket.direction, ticket.paidWith,
+      issuing ? "issuing" : ticket.status, ticket.expiresAt, JSON.stringify(ticket.stamps), ticket.stamps.at(-1)!.at);
+  }
+
+  saveTicket(ticket: Ticket): void {
+    this.db.prepare("UPDATE tickets SET status = ?, expires_at = ?, stamps = ?, updated_at = ? WHERE id = ?")
+      .run(ticket.status, ticket.expiresAt, JSON.stringify(ticket.stamps), ticket.stamps.at(-1)!.at, ticket.id);
+  }
+
+  removeIssuingTicket(id: string): void {
+    this.db.prepare("DELETE FROM tickets WHERE id = ? AND status = 'issuing'").run(id);
+  }
+
+  listIssuingTickets(): Ticket[] {
+    return this.rows<TicketRow>("SELECT * FROM tickets WHERE status = 'issuing'").map(toTicket);
+  }
+
+  listExpiringTickets(now: number, force: boolean): Ticket[] {
+    return this.rows<TicketRow>(`
+      SELECT * FROM tickets WHERE status = 'requested' AND (? OR expires_at <= ?
+        OR EXISTS (SELECT 1 FROM processing_steps WHERE key = tickets.id AND step = 'returning'))
+      ORDER BY expires_at
+    `, Number(force), now).map(toTicket);
   }
 
   listTicketsForInvestor(investorId: string): Ticket[] {
-    return this.rows<TicketRow>("SELECT * FROM tickets WHERE investor_id = ? ORDER BY updated_at DESC", investorId).map(toTicket);
+    return this.rows<TicketRow>("SELECT * FROM tickets WHERE investor_id = ? AND status != 'issuing' ORDER BY updated_at DESC, rowid DESC", investorId).map(toTicket);
   }
 
   listTicketsForStartup(startupId: string): Ticket[] {
-    return this.rows<TicketRow>("SELECT * FROM tickets WHERE startup_id = ? ORDER BY updated_at DESC", startupId).map(toTicket);
+    return this.rows<TicketRow>("SELECT * FROM tickets WHERE startup_id = ? AND status != 'issuing' ORDER BY updated_at DESC, rowid DESC", startupId).map(toTicket);
+  }
+
+  hasInvited(investorId: string, startupId: string): boolean {
+    return !!this.row(`
+      SELECT 1 FROM tickets WHERE investor_id = ? AND startup_id = ? AND direction = 'startup_to_investor'
+        AND status != 'issuing' LIMIT 1
+    `, investorId, startupId);
+  }
+
+  latestDecline(investorId: string, startupId: string, direction: TicketDirection): number | undefined {
+    return this.row<{ updated_at: number }>(`
+      SELECT updated_at FROM tickets WHERE investor_id = ? AND startup_id = ? AND direction = ? AND status = 'declined'
+      ORDER BY updated_at DESC LIMIT 1
+    `, investorId, startupId, direction)?.updated_at;
+  }
+
+  allowanceUsed(owner: WalletOwner, startsAt: number, resetsAt: number): number {
+    const senderColumn = owner.side === "founder" ? "startup_id" : "investor_id";
+    const direction = owner.side === "founder" ? "startup_to_investor" : "investor_to_startup";
+    return this.row<{ count: number }>(`
+      SELECT COUNT(*) AS count FROM tickets WHERE ${senderColumn} = ? AND direction = ?
+        AND paid_with = 'allowance' AND status != 'returned'
+        AND json_extract(stamps, '$[0].at') >= ? AND json_extract(stamps, '$[0].at') < ?
+    `, owner.id, direction, startsAt, resetsAt)!.count;
+  }
+
+  earnedTickets(startupId: string): number {
+    return this.row<{ balance: number }>(`
+      SELECT (SELECT COUNT(*) FROM earned_ticket_milestones WHERE startup_id = ?) -
+             (SELECT COUNT(*) FROM tickets WHERE startup_id = ?
+               AND direction = 'startup_to_investor' AND paid_with = 'earned' AND status != 'returned') AS balance
+    `, startupId, startupId)!.balance;
+  }
+
+  recordTicketMilestone(startupId: string, milestone: number): boolean {
+    return this.db.prepare("INSERT OR IGNORE INTO earned_ticket_milestones (startup_id, milestone) VALUES (?, ?)")
+      .run(startupId, milestone).changes === 1;
+  }
+
+  // --- season subscriptions ---
+
+  getSeasonSubscription(id: string): SeasonSubscription | null {
+    const row = this.row<{ id: string; side: WalletOwner["side"] | null; owner_id: string | null; expires_at: number | null; event_at: number | null }>(
+      "SELECT * FROM season_subscriptions WHERE id = ?", id,
+    );
+    if (!row) return null;
+    return { id: row.id, owner: row.side && row.owner_id ? { side: row.side, id: row.owner_id } : null,
+      expiresAt: row.expires_at, eventAt: row.event_at };
+  }
+
+  saveSeasonSubscription(subscription: SeasonSubscription): void {
+    this.db.prepare(`
+      INSERT INTO season_subscriptions (id, side, owner_id, expires_at, event_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET side = excluded.side, owner_id = excluded.owner_id,
+        expires_at = excluded.expires_at, event_at = excluded.event_at
+    `).run(subscription.id, subscription.owner?.side ?? null, subscription.owner?.id ?? null,
+      subscription.expiresAt, subscription.eventAt);
+  }
+
+  hasActiveSeason(owner: WalletOwner, now: number): boolean {
+    return !!this.row("SELECT 1 FROM season_subscriptions WHERE side = ? AND owner_id = ? AND expires_at > ? LIMIT 1",
+      owner.side, owner.id, now);
+  }
+
+  ownersWithExpiredSeasons(now: number): WalletOwner[] {
+    return this.rows<WalletOwner>(`
+      SELECT DISTINCT s.side, s.owner_id AS id FROM season_subscriptions s
+      JOIN settings ON settings.key = 'announced_plan:' || s.side || ':' || s.owner_id
+      WHERE s.expires_at <= ? AND settings.value = '"season"'
+    `, now);
   }
 
   // --- research (twins, killers, why-now, launch plan) ---
@@ -372,7 +468,7 @@ export class Store {
         this.depth--;
       }
     }
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     this.depth = 1;
     let result: T;
     try {
@@ -448,11 +544,20 @@ interface TicketRow {
   id: string;
   investor_id: string;
   startup_id: string;
-  status: string;
+  status: Ticket["status"] | "issuing";
   stamps: string;
+  direction: TicketDirection;
+  paid_with: TicketPayment | null;
+  expires_at: number | null;
 }
+
 function toTicket(r: TicketRow): Ticket {
-  return { id: r.id, investorId: r.investor_id, startupId: r.startup_id, status: r.status as TicketStatus, stamps: JSON.parse(r.stamps) as TicketStamp[] };
+  return {
+    id: r.id, investorId: r.investor_id, startupId: r.startup_id,
+    status: r.status === "issuing" ? "requested" : r.status,
+    direction: r.direction, paidWith: r.paid_with, expiresAt: r.expires_at,
+    stamps: JSON.parse(r.stamps) as TicketStamp[],
+  };
 }
 interface EventRow {
   id: number;

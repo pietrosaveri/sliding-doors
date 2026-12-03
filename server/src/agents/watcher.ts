@@ -34,9 +34,21 @@ export class Watcher {
     this.store.atomic(() => {
       this.store.saveTraction(startup.id, traction);
       this.store.emit("traction_updated", traction, { startupId: startup.id });
+      if (traction.currency === "EUR") this.awardTickets(startup.id, traction.mrr);
       this.matchmaker.evaluate(startup, traction);
     });
     return traction;
+  }
+
+  private awardTickets(startupId: string, mrr: number): void {
+    // Amounts are cents. A jump across several milestones earns one ticket for each.
+    const milestones = [100_000, 500_000];
+    for (let milestone = 1_000_000; milestone <= mrr; milestone += 1_000_000) milestones.push(milestone);
+    for (const milestone of milestones) {
+      if (mrr >= milestone && this.store.recordTicketMilestone(startupId, milestone)) {
+        this.store.emit("tickets_earned", { earned: this.store.earnedTickets(startupId), milestone }, { startupId });
+      }
+    }
   }
 
   /**

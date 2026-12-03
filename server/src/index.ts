@@ -13,7 +13,7 @@ import { creemClient } from "./clients/creem.js";
 import { ensurePlatformStore } from "./platform.js";
 
 const config = loadConfig();
-const store = new Store(openDb(config.DATABASE_PATH));
+const store = new Store(openDb(config.DATABASE_PATH, config.TICKET_TTL_HOURS));
 const hasClaude = Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 const creem = new SdkCreemGateway(config.CREEM_MODE);
 const platform = await ensurePlatformStore(store, creem, { mode: config.CREEM_MODE, publicUrl: config.PUBLIC_URL, apiKey: config.PLATFORM_CREEM_API_KEY, storeId: config.PLATFORM_CREEM_STORE_ID });
@@ -21,7 +21,7 @@ const agentDesk = new AgentDesk(store, creem, (key) => creemClient(key, config.C
 
 const killerWatch = config.KEENABLE_API_KEY ? new KillerWatch(config.KEENABLE_API_KEY, store, config.PUBLIC_URL) : null;
 
-const { app, watcher, dealmaker } = createApp({
+const { app, watcher, dealmaker, ticketDesk } = createApp({
   store,
   creem,
   keenable: new KeenableClient(config.KEENABLE_API_KEY),
@@ -31,6 +31,7 @@ const { app, watcher, dealmaker } = createApp({
   select: config.KEENABLE_API_KEY ? new KeenableSelect(config.KEENABLE_API_KEY) : null,
   killerWatch,
   agentDesk,
+  ticketTtlHours: config.TICKET_TTL_HOURS,
   platformWebhookSecret: platform.webhookSecret,
 });
 
@@ -62,6 +63,23 @@ if (!config.PUBLIC_URL) {
     }
   }, 3000);
 }
+
+// The answer guarantee and season expiry run with either webhook delivery mode.
+let sweepingTickets = false;
+async function sweepTickets() {
+  if (sweepingTickets) return;
+  sweepingTickets = true;
+  try {
+    agentDesk.expireSeasons();
+    await ticketDesk.sweep();
+  } catch (error) {
+    console.error("Ticket sweep failed:", error instanceof Error ? error.message : error);
+  } finally {
+    sweepingTickets = false;
+  }
+}
+setInterval(() => void sweepTickets(), 3000);
+void sweepTickets();
 
 // A startup could delete its revenue split on CREEM; check active deals' splits once a minute
 // (in both delivery modes) and flag missing ones with a `split_missing` event.

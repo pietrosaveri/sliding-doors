@@ -101,7 +101,7 @@ Owns: `src/agents/watcher.ts`, `dealmaker.ts`, `matchmaker.ts`, `agent-desk.ts`,
 
 ## Ticket model v2: both directions, plans, answer guarantee (T1–T7)
 
-The product decision is in [design/tickets.md](design/tickets.md): a ticket buys **an answer within 7 days**, not a yes; either side can send one; a "no" keeps the ticket spent and only silence gives it back; both sides choose Free, Pay as you go (credits) or a Season ticket (CREEM subscription); founders also earn tickets with verified revenue. Contract entries are marked [planned] T1–T6 in API_CONTRACT.md. Mostly Sebastiano's files; the actor rules are Matteo's.
+The product decision is in [design/tickets.md](design/tickets.md): a ticket buys **an answer within 7 days**, not a yes; either side can send one; a "no" keeps the ticket spent and only silence gives it back; both sides choose Free, Pay as you go (credits) or a Season ticket (CREEM subscription); founders also earn tickets with verified revenue. The endpoints and events for these tasks are documented in API_CONTRACT.md. Mostly Sebastiano's files; the actor rules are Matteo's.
 
 | Order | Item | What | Done when | Owner |
 |---|---|---|---|---|
@@ -113,7 +113,9 @@ The product decision is in [design/tickets.md](design/tickets.md): a ticket buys
 | 6 | **T6** · Founder wallet and earned tickets | Credits for startups (same pack, `POST /startups/:id/credits/checkout`, `GET /startups/:id/wallet`); earned tickets: +1 the first time verified MRR crosses €1k, €5k, €10k, then every €10k (in the watcher, after traction refresh), event `tickets_earned`. Payment order for any ticket: earned → allowance → credits, else `402` | Unit: milestones granted once each, also on redelivered sales; payment order respected; `402` when empty | Sebastiano |
 | 7 | **T7** · Contract and plan | Flip each [planned] entry to [live] as it lands; update PLAN.md F15/F22 and the demo checklist ("investors have credits" → "both sides have tickets") | Contract matches the code | Whoever lands each item |
 
-For the stage: set `TICKET_TTL_HOURS` low (or call `/demo/expire-tickets`) to show RETURNED live.
+Backend verification on 3 Dec 2026 passed type checking and 183 offline tests, including ticket migration, allowance resets, invitation privacy and recovery after a lost refund response. Two CREEM sandbox checks covered a credit-pack purchase, decline with the fare retained, idempotent timeout refund, insufficient credits, and Season activation and cancellation on an upgraded platform store.
+
+For the stage, set `TICKET_TTL_HOURS` low or call `POST /demo/expire-tickets` to show RETURNED live.
 
 ---
 

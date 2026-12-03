@@ -235,7 +235,7 @@ describe("credit packs resume after a failure", () => {
   });
 
   it("finds the account CREEM already has instead of opening a second one", async () => {
-    credits.accounts.push({ id: "acc_existing", customerId: "cust_1", name: "agent queries", balance: 0 });
+    credits.accounts.push({ id: "acc_existing", customerId: "cust_1", name: `Tickets investor ${investorId}`, balance: 0 });
     queue({ id: "evt_1", body: packEvent("evt_1") });
     await desk.pollOnce();
     expect(credits.accounts).toHaveLength(1);
@@ -263,8 +263,8 @@ class FakeCredits {
   loseNextAnswer = false;
   private applied = new Set<string>();
 
-  async listAccounts({ customerId }: { customerId: string }) {
-    return { result: { data: this.accounts.filter((a) => a.customerId === customerId) } };
+  async *listAccounts({ customerId }: { customerId: string }) {
+    yield { result: { data: this.accounts.filter((a) => a.customerId === customerId) } };
   }
   async createAccount({ customerId, name }: { customerId: string; name: string }) {
     const account = { id: `acc_${this.accounts.length + 1}`, customerId, name, balance: 0 };

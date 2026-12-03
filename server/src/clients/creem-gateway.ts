@@ -1,3 +1,4 @@
+import type { WebhookEventType } from "creem/models/components";
 import { CreemError } from "creem/models/errors";
 import type { CreemMode } from "./creem.js";
 import { creemClient } from "./creem.js";
@@ -11,7 +12,7 @@ export interface CreemGateway {
   createSplit(apiKey: string, storeId: string, recipients: RecipientShare[], description: string): Promise<{ id: string }>;
   splitExists(apiKey: string, splitId: string): Promise<boolean>;
   deleteSplit(apiKey: string, splitId: string): Promise<void>;
-  createWebhook(apiKey: string, target: { url: string } | { cli: true }): Promise<{ id: string; secret: string | null }>;
+  createWebhook(apiKey: string, target: { url: string } | { cli: true }, events?: readonly WebhookEventType[]): Promise<{ id: string; secret: string | null }>;
   pendingEvents(apiKey: string, webhookId: string): Promise<{ id: string; body: string; signature?: string }[]>;
   ackEvent(apiKey: string, webhookId: string, eventId: string): Promise<void>;
   createCheckout(apiKey: string, productId: string): Promise<{ checkoutUrl: string }>;
@@ -80,10 +81,10 @@ export class SdkCreemGateway implements CreemGateway {
     await this.client(apiKey).splits.delete({ id: splitId });
   }
 
-  async createWebhook(apiKey: string, target: { url: string } | { cli: true }): Promise<{ id: string; secret: string | null }> {
+  async createWebhook(apiKey: string, target: { url: string } | { cli: true }, events: readonly WebhookEventType[] = WATCHED_EVENTS): Promise<{ id: string; secret: string | null }> {
     const webhook = await this.client(apiKey).webhooks.create({
       name: "sliding-doors",
-      events: [...WATCHED_EVENTS],
+      events: [...events],
       ...("url" in target ? { url: target.url, deliveryMode: "http" } : { deliveryMode: "cli" }),
     });
     return { id: webhook.id, secret: webhook.secret ?? null };

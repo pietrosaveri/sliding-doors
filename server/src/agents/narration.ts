@@ -53,7 +53,9 @@ export function narrate(event: AppEvent, store: Store): Narration | null {
     case "matched":
       return { say: `You and ${investorName()} both said yes. Windows clearing.`, scene: ring };
     case "intro_declined":
-      return { say: `Intro declined. ${investorName()} gets their credits back.`, scene: [] };
+      return { say: "Intro declined.", scene: [] };
+    case "ticket_returned":
+      return { say: "The ticket went unanswered. The fare goes back to the sender.", scene: [] };
     case "deal_opened": {
       const terms = (p.terms ?? {}) as { sharePct?: number; capMultiple?: number };
       const investors = Array.isArray(p.recipients) ? (p.recipients as { investorId?: string | null }[]).filter((r) => r.investorId).length : 0;

@@ -29,7 +29,7 @@ Marks are plain text: no emojis in this file (or anywhere in the repo).
 | 400 | Invalid body (`issues` lists Zod errors) | Show the message |
 | 401 | Bad/missing agent token; malformed/unknown actor; missing actor when `REQUIRE_ACTOR=true` | Send the selected actor (or the agent's bearer token) |
 | 403 | Actor cannot access this resource or perform this action | Keep the action on the owning founder/investor's view |
-| 402 | Not enough credits | Offer "Buy credits" (`POST /investors/:id/credits/checkout`) |
+| 402 | No tickets or credits left, or insufficient credits for an agent action | Offer the caller’s credit-pack checkout |
 | 404 | Unknown startup/investor | — |
 | 409 | A step must run first (e.g. "Run the twins step first", "Refresh traction first", investor not matched) | Show the message |
 | 503 | Claude or Keenable key not configured (`needs: "keenable"` when it's Keenable) | Fall back to cached/fixture data |
@@ -37,10 +37,10 @@ Marks are plain text: no emojis in this file (or anywhere in the repo).
 
 **Who is calling (B02, Matteo): backend implemented; UI switch pending.** Send `X-Actor: founder:<startupId>` or `X-Actor: investor:<investorId>`. Native EventSource can't send headers, so use `/events/stream?actor=<URL-encoded actor>` there. The referenced startup/investor must exist. This is demo-grade identity selected by the role switcher, **not authentication**: someone who knows another ID can impersonate that role.
 
-- An unmatched investor gets `name: null`, `oneLiner: null`, `creemStoreId: null` and the `codename` in startup lists/detail. The feed keeps its existing `AnonymousProfile` shape (`name` omitted until matched). Each investor's accepted match is checked independently; another investor's match grants no visibility.
+- The investor sees the startup’s codename in lists and detail. Before a match, `oneLiner` and `creemStoreId` are `null`, and `name` is `null` until a match or invitation. The feed keeps its existing `AnonymousProfile` shape (`name` omitted when anonymous). A founder's invitation reveals the startup name immediately to its recipient in the startup list, detail, investor feed and `invite_sent` event. Only that recipient gets the name, including after decline or return.
 - Anonymous startup detail keeps traction but sets every research field to `null` (research text, pricing and checkout links can reveal identity). It returns only the calling investor's matches/tickets and no deals. After matching, research is visible, but matches, tickets and deal recipients remain limited to that investor; deals are returned only when they participate. A founder sees their own full detail; other startups remain anonymous to them.
-- All non-read actions under `/startups/:id/*` require that startup's founder (`403` otherwise), including intro responses, launch, research, offer, deals/reset/verify, watch, traction refresh and checkout creation. Private `/investors/:id/*` resources/actions require that investor; `GET /investors/:id/real-deals` is the public market-intelligence exception for either role.
-- Event history and SSE share one visibility policy. Investor-scoped events go only to that investor and, when startup-scoped, that startup's founder. Unmatched startup event payloads use an allowlist: names, pricing/checkout text, URLs and unknown payload fields are withheld. Unknown anonymous event types have `{}` payloads. Matched investors see only their own entries in `deal_opened.recipients` / `split_payout.payouts`. Global `new_fund` events expose public fund information but filter `matchedStartupIds` to startups the actor may identify. Global backtest events expose only `jobId`, `step` and `status` (no error/detail text); other unknown global events are withheld. Identity visibility is rechecked at delivery, including on an already-open stream.
+- All non-read actions under `/startups/:id/*` require that startup's founder (`403` otherwise), including invites, intro responses, checkout, launch, research, offer, deals/reset/verify, watch, and traction refresh. Startup wallet and ticket lists also require that founder. Private `/investors/:id/*` resources/actions require that investor; `GET /investors/:id/real-deals` is the public market-intelligence exception for either role.
+- Event history and SSE share one visibility policy. Investor-scoped events go only to that investor and, when startup-scoped, that startup's founder. Unmatched startup event payloads use an allowlist. The recipient of `invite_sent` sees the startup name. Other names, pricing/checkout text, URLs and unknown payload fields are withheld. Wallet and plan events are private to the wallet owner. Unknown anonymous event types have `{}` payloads. Matched investors see only their own entries in `deal_opened.recipients` / `split_payout.payouts`. Global `new_fund` events expose public fund information but filter `matchedStartupIds` to startups the actor may identify. Global backtest events expose only `jobId`, `step` and `status` (no error/detail text); other unknown global events are withheld. Identity visibility is rechecked at delivery, including on an already-open stream.
 - **Compatibility:** without `REQUIRE_ACTOR=true`, requests with no actor retain the legacy full-access behaviour, as agreed for the UI transition. An explicit malformed or unknown actor always returns `401`; an actor never falls back to legacy access. **This mode does not enforce privacy against callers that omit the header.** After the UI sends actors, set `REQUIRE_ACTOR=true` in the server environment and restart; missing actor then returns `401`. `createApp({ requireActor: true })` provides the same strict mode for tests.
 - Health, `POST /startups` and `POST /investors` onboarding are actor-exempt (new IDs do not yet exist). Webhooks retain their signature checks; `/agent/*` retains bearer authentication. CORS preflight needs no actor. `?actor=` is accepted only on SSE; conflicting header/query identities or repeated actor query parameters return `400`.
 - Actor responses use `Cache-Control: no-store`; do not share cached founder responses with investor views. Both event endpoints accept a nonnegative safe-integer cursor; malformed cursors return `400`. Replay and live delivery apply the same policy and reconnect supports `Last-Event-ID`.
@@ -102,14 +102,18 @@ interface ThesisCheck { matches: boolean; reasons: { rule: string; ok: boolean; 
 type MatchStatus = "none" | "alerted" | "intro_requested" | "matched" | "declined";
 interface Match { investorId: string; startupId: string; matches: boolean; check: ThesisCheck; status: MatchStatus; investorName?: string }
 
-interface TicketStamp { action: "intro" | "accept" | "return" | "invest"; by: "investor" | "startup"; credits: number; amount: number; ref: string | null; at: number }
-interface Ticket { id: string; investorId: string; startupId: string; status: "requested" | "boarded" | "returned"; stamps: TicketStamp[]; value: { credits: number; invested: number } }
-// [planned] T1 (Sebastiano), ticket model v2 (design/tickets.md). Additive: existing fields keep their meaning.
-//   TicketStamp.action adds "invite" (startup sends) and "decline"; by adds "platform" (for "return" on timeout).
-//   Ticket.status adds "declined". "returned" now means only "no answer within the TTL".
-//   Ticket adds: direction: "investor_to_startup" | "startup_to_investor"; paidWith: "earned" | "allowance" | "credits" | null;
-//                expiresAt: number | null /* ms; null once answered */.
-
+interface TicketStamp { action: "intro" | "invite" | "accept" | "decline" | "return" | "invest"; by: "investor" | "startup" | "platform"; credits: number; amount: number; ref: string | null; at: number }
+interface Ticket {
+  id: string; investorId: string; startupId: string;
+  status: "requested" | "boarded" | "declined" | "returned";
+  direction: "investor_to_startup" | "startup_to_investor";
+  paidWith: "earned" | "allowance" | "credits" | null;
+  expiresAt: number | null; // Unix ms while awaiting a response, otherwise null
+  stamps: TicketStamp[];
+  value: { credits: number; invested: number };
+}
+// Legacy tickets keep their original history and read as investor_to_startup.
+// A historical return stamped by the startup records a refund under the old decline policy.
 interface DealTerms { amount: number; sharePct: number; capMultiple: number }  // amount in cents, sharePct a whole number 1–50, cap 1–3×
 interface Repayment { cap: number; repaid: number; remaining: number; progress: number /* 0–1 */; capReached: boolean }
 interface Deal {
@@ -257,42 +261,49 @@ Secrets are never returned. `signals` keeps the newest 200 observations; `error`
 
 **[live] `POST /investors`** body `{ name, thesis: Thesis, creemStoreId? }` → `201 Investor` (re-checks every startup against the thesis)
 
-**[live] `GET /investors/:id/feed`** → the investor's deal flow (anonymous until matched):
+**[live] `GET /investors/:id/feed`** → the investor's deal flow (anonymous until matched or invited):
 ```ts
 { status: MatchStatus; check: ThesisCheck; profile: AnonymousProfile; ticket: Ticket | null }[]
 ```
 
-**[live] `POST /investors/:id/intro`** body `{ startupId }` → `{ match: Match; ticket: Ticket | null }`. Charges the **10-credit** intro fare and issues the ticket (`requested`). `402` without credits. `409` when the startup doesn't match the thesis or has no verified traction yet. Asking twice charges once · event `intro_requested`
+**[live] `POST /investors/:id/intro`** body `{ startupId }` → `{ match: Match; ticket: Ticket }`. Issues a requested ticket with an `intro` stamp by the investor. Repeating an open intro returns the same ticket without another charge. A pending invite returns `409` with `{ error, ticket }`. Event `intro_requested`.
 
-**[live] `POST /startups/:id/intro/respond`** body `{ investorId, accept: boolean }` → `{ match: Match; ticket: Ticket | null }`. `accept: true` → ticket `boarded`, name revealed · event `matched`. `false` → ticket `returned`, fare refunded · event `intro_declined`
-[planned] T2 (Sebastiano): `accept: false` → ticket `declined` with a `decline` stamp, **no refund** (a "no" is an answer); `intro_declined` payload becomes `{ refundedCredits: 0, direction }`. The same investor can't send this startup another ticket for 30 days (`409`).
-[planned] T5/T6: the intro is paid in this order: earned tickets (founders only), the plan's monthly allowance, then credits; the ticket records it in `paidWith`. `402` when none is left.
+**[live] `POST /startups/:id/intro/respond`** body `{ investorId, accept: boolean }` → `{ match: Match; ticket: Ticket }`. Accepting boards the ticket, reveals the startup name and emits `matched`. Declining stamps `decline` by the startup, keeps the fare spent and emits `intro_declined` with `{ refundedCredits: 0, direction }`.
 
-**[live] `GET /investors/:id/tickets`** → `(Ticket & { codename: string })[]`
+**[live] `POST /startups/:id/invite`** (founder) body `{ investorId }` → `{ match: Match; ticket: Ticket }`. Issues a requested ticket with direction `startup_to_investor` and an `invite` stamp by the startup. The invited investor learns the startup name immediately. If a ticket is already open for the pair, returns `409` with `{ error, ticket }`. Event `invite_sent`.
 
-**[planned] Ticket model v2: both directions, plans, answer guarantee** (design/tickets.md; tasks T1–T6 in BACKEND_TASKS.md). Until these are live, the UI mocks them with the shapes below.
+**[live] `POST /investors/:id/invite/respond`** (investor) body `{ startupId, accept: boolean }` → `{ match: Match; ticket: Ticket }`. Accepting stamps `accept` by the investor, boards the ticket, sets the match to `matched` and emits `matched`. Declining stamps `decline` by the investor, keeps the fare spent and emits `invite_declined` with `{ direction }`.
 
-- **[planned] `POST /startups/:id/invite`** (founder; T4) body `{ investorId }` → `{ match: Match; ticket: Ticket }`. The startup invites an investor on board: a ticket with `direction: "startup_to_investor"`, an `invite` stamp by the startup, status `requested`, `expiresAt` = now + TTL. `409` when the startup's verified traction doesn't match the investor's thesis, when a ticket between them is already open (the body then carries `{ ticket }` so the UI can show it), or within 30 days of a decline. `402` without earned tickets, allowance or credits · event `invite_sent` (refs startup + investor). The startup's **name is visible** to that investor from now on (it chose to reach out).
-- **[planned] `POST /investors/:id/invite/respond`** (investor; T4) body `{ startupId, accept: boolean }` → `{ match: Match; ticket: Ticket }`. `true` → `accept` stamp by the investor, ticket `boarded`, match `matched` · event `matched`. `false` → `decline` stamp, ticket `declined`, no refund · event `invite_declined` `{ direction }`.
-- **[planned] Answer guarantee** (T3): a `requested` ticket not answered by `expiresAt` (TTL `TICKET_TTL_HOURS`, default 168 = 7 days) gets a `return` stamp by `"platform"`, status `returned`, and the sender gets back exactly what paid for it (earned ticket, allowance or credits; credits refunded once, idempotent on the ticket id) · event `ticket_returned` `{ ticketId, direction, paidWith }`. **[planned] `POST /demo/expire-tickets`** returns every open ticket now, for the stage.
-- **[planned] `GET /startups/:id/tickets`** (founder; T4) → `(Ticket & { investorName: string })[]`, both directions.
-- **[planned] Wallets** (T5/T6). `GET /investors/:id/wallet` keeps its current fields and adds plan and allowance; `GET /startups/:id/wallet` is new with the same shape:
+Both send routes require verified traction that matches the investor's thesis. A decline starts a 30-day cooldown for that sender and pair. These checks return `409`. Both sides pay with the monthly allowance before spending credits at 10 per ticket, and founders use earned tickets first. When all payment sources are empty, sending returns `402`. Answering an expired ticket or a ticket in the opposite direction returns `409`.
+
+**[live] Answer guarantee.** The server checks for expired requested tickets in both webhook delivery modes. Each expires after `TICKET_TTL_HOURS` (default 168), receives a `return` stamp by `platform` and is marked `returned`. The sender gets back the earned ticket, the allowance slot for the original month, or the credits, using the ticket ID as the refund idempotency key. Event `ticket_returned` carries `{ ticketId, direction, paidWith }`. **[live] `POST /demo/expire-tickets`** returns all open tickets immediately and responds with `{ returned: number }`. Available in CREEM test mode to founders or in the legacy no-actor mode.
+
+**[live] `GET /investors/:id/tickets`** → `(Ticket & { codename: string })[]`. **[live] `GET /startups/:id/tickets`** (founder) → `(Ticket & { investorName: string })[]`. Both lists include ticket history in both directions.
+
+**[live] `GET /investors/:id/wallet`** and **[live] `GET /startups/:id/wallet`** share the same response shape.
+
 ```json
 { "plan": "free", "credits": 90, "earned": 1,
   "allowance": { "included": 2, "used": 1, "resetsAt": 1767225600000 },
   "fares": { "intro": 10, "ticket": 10, "agentQuery": 1 }, "perPack": 100, "ticketTtlHours": 168 }
 ```
-  `plan`: `free | season`. `credits`: `null` before the first pack. `earned`: founders only (always `0` for investors). `fares.intro` stays for compatibility (= `fares.ticket`).
-- **[planned] `POST /startups/:id/credits/checkout`** (T6) → `{ checkoutUrl }`: the same €49 / 100-credit pack as investors · event `credits_granted` (refs startup).
-- **[planned] `GET /plans`** (T5) → the plans table, for the pricing panel:
+`plan` is `free | season`. `credits` is `null` before the first pack. `earned` is always `0` for investors. Allowance resets at midnight UTC on the first of each month. `fares.intro` is an alias of `fares.ticket`.
+
+**[live] `POST /investors/:id/credits/checkout`** and **[live] `POST /startups/:id/credits/checkout`** → `{ checkoutUrl }`. The €49 pack grants 100 credits to the wallet owner on a paid checkout and emits `credits_granted`.
+
+**[live] `GET /plans`** returns the pricing table.
+
 ```json
 [ { "side": "founder", "plan": "free", "price": 0, "ticketsPerMonth": 2, "features": ["Twins summary"] },
   { "side": "founder", "plan": "season", "price": 2900, "ticketsPerMonth": 5, "features": ["Full twins research", "Earned tickets"] },
   { "side": "investor", "plan": "free", "price": 0, "ticketsPerMonth": 2, "features": ["Alerts 24 h later"] },
   { "side": "investor", "plan": "season", "price": 14900, "ticketsPerMonth": 20, "features": ["Instant alerts", "Agent API"] } ]
 ```
-- **[planned] `POST /startups/:id/plan/checkout`** and **`POST /investors/:id/plan/checkout`** (T5) body `{ plan: "season" }` → `{ checkoutUrl }`: a CREEM subscription on our platform store. When CREEM confirms it (`subscription.active` / `subscription.paid`), the plan becomes `season` until the period ends; `subscription.canceled` / `expired` → `free` · event `plan_changed` `{ plan }`.
-- **[planned] Earned tickets** (T6): each time a startup's verified MRR first crosses €1k, €5k, €10k, then every further €10k, it earns one ticket · event `tickets_earned` `{ earned, milestone }`.
+Alerts currently arrive immediately on both plans.
+
+**[live] `POST /startups/:id/plan/checkout`** and **[live] `POST /investors/:id/plan/checkout`** body `{ plan: "season" }` → `{ checkoutUrl }`. CREEM confirmation (`subscription.active` or `subscription.paid`) activates the season through the confirmed period end. Cancellation, expiration or reaching the period end reverts the wallet to free. Event `plan_changed` carries `{ plan }`.
+
+**[live] Earned tickets.** A verified EUR MRR refresh grants the founder one ticket when MRR first reaches €1k, €5k, €10k or a subsequent €10k milestone. Event `tickets_earned` carries the resulting balance and milestone in cents.
 
 **[live] `GET /investors/:id/real-deals?fund=<name>`** → served from cache, instant. **UI migration:** this now returns the agreed object below, replacing the former array; GET never starts SELECT. `fund` defaults to the investor's name (a query override reads that fund's cache only).
 ```json
@@ -344,7 +355,7 @@ Sending `risk` in the body overrides the policy.
   "platform": { "storeId": "...", "sharePct": 1 },
   "requireMatch": true }
 ```
-Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. Creates the real CREEM split; stamps `invest` on each ticket · event `deal_opened`. `409` if an investor hasn't matched, or the startup already has an active deal.
+Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. Creates the real CREEM split and adds an `invest` stamp to each boarded ticket. Event `deal_opened`. `409` if an investor hasn't matched, or the startup already has an active deal.
 [live] B05: CREEM split shares are **whole percentages, at least 1% each**. `sharePct` and `platform.sharePct` must be whole numbers. The investors' shares always add up to exactly `sharePct`. Each one is `sharePct × weight` rounded by largest remainder, e.g. 8% at 1/3 each gives `[3, 3, 2]`. The platform cut goes on top. `Deal.recipients[].sharePct` holds the rounded shares actually used. When the agreement can't be kept, the answer is `400 { error }` and no split is created; the message says what to change. Cases: a fractional %, fewer % points than investors (6% across 9), an investor whose stake rounds to 0%, the same CREEM store twice, more than 10 recipients, or more than 100% in total.
 [live] B09: **investors pay their capital to the startup directly, outside the platform** (e.g. bank transfer). Opening a deal creates the CREEM split only; it doesn't move or verify anyone's money. The ticket's `invest` stamp and the portfolio's `invested` are the **pledged** amount; each investor recipient has `capital: "pledged"` until the founder confirms receipt (below), then `"confirmed"`. A confirmation is the founder's word, not a verification by us or CREEM: say "confirmed by the founder". Payout amounts are always estimates.
 
@@ -364,8 +375,6 @@ Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. 
 
 ### Wallet and agents (CREEM Customer Credits)
 
-**[live] `GET /investors/:id/wallet`** → `{ credits: number | null /* null = never bought a pack */, fares: { intro: 10, agentQuery: 1 }, perPack: 100 }`
-**[live] `POST /investors/:id/credits/checkout`** → `{ checkoutUrl }`. A €49 pack of 100 credits; credits land a few seconds after payment · event `credits_granted`
 **[live] `POST /investors/:id/agent-key`** → `201 { token }` (shown once)
 **[live] `GET /agent/balance`** (header `Authorization: Bearer <token>`) → `{ credits: number }`
 **[live] `POST /agent/startups`** (bearer) body `Thesis` → `{ results: { codename, sector, country, verified: true, mrr, growthPct, churnPct, activeSubscriptions }[], creditsUsed: 1 }` · event `agent_query`
@@ -422,7 +431,7 @@ The UI should ignore event types it doesn't know.
 | [live] `churn` | `{ eventType }` | startup | — |
 | [live] `intro_requested` | `{ investorName, ticketId, credits }` | startup + investor | Investor holds a ticket |
 | [live] `matched` | `{ startupName }` | startup + investor | Frosted windows clear |
-| [live] `intro_declined` | `{ refundedCredits }` | startup + investor | Ticket returned |
+| [live] `intro_declined` | `{ refundedCredits: 0, direction }` | startup + investor | DECLINED stamp |
 | [live] `deal_opened` | `{ dealId, terms, splitId, recipients }` | startup | Branch lines appear |
 | [live] `split_payout` | `{ dealId, estimated: true, payouts: { storeId, investorId, amount }[] }` (B09) | startup | Coins fly to stations (label as estimated) |
 | [live] `deal_repaid` | `{ dealId, repaid, estimated: true }` | startup | Branch decouples |
@@ -430,12 +439,12 @@ The UI should ignore event types it doesn't know.
 | [live] `split_missing` | `{ dealId }`, checked every minute | startup | Warning |
 | [live] `demo_reset` | `{ deletedSplits }` | startup | Reload state |
 | [live] `demo_sale_failed` | `{ productId, checkoutUrl, error, browserMissing }` | startup | Toast with the error; offer paying `checkoutUrl` by hand |
-| [live] `credits_granted` | `{ credits }` | investor | Wallet updates |
-| [planned] `invite_sent` (T4) | `{ ticketId, startupName }` | startup + investor | A pale-blue ticket slides to the investor |
-| [planned] `invite_declined` (T4) | `{ direction }` | startup + investor | DECLINED stamp |
-| [planned] `ticket_returned` (T3) | `{ ticketId, direction, paidWith }` | startup + investor | RETURNED stamp, the ticket flies back |
-| [planned] `plan_changed` (T5) | `{ plan }` | startup or investor | Season-ticket badge |
-| [planned] `tickets_earned` (T6) | `{ earned, milestone }` | startup | A ticket prints out of the ticket office |
+| [live] `credits_granted` | `{ credits }` | startup or investor | Wallet updates |
+| [live] `invite_sent` | `{ ticketId, startupName }` | startup + investor | A pale-blue ticket slides to the investor |
+| [live] `invite_declined` | `{ direction }` | startup + investor | DECLINED stamp |
+| [live] `ticket_returned` | `{ ticketId, direction, paidWith }` | startup + investor | RETURNED stamp, the ticket flies back |
+| [live] `plan_changed` | `{ plan }` | startup or investor | Season-ticket badge |
+| [live] `tickets_earned` | `{ earned, milestone }` | startup | A ticket prints out of the ticket office |
 | [live] `agent_query` | `{ results, credits }` | investor | — |
 | [live] `twins_found` | `{ count, names }` | startup | Ghost trains appear |
 | [live] `killers_found` | `{ count }` | startup | Signs on dead tracks |

@@ -1,13 +1,15 @@
 import { z } from "zod";
+import { DEFAULT_TICKET_TTL_HOURS } from "./domain/ticket.js";
 
 const Env = z.object({
+  TICKET_TTL_HOURS: z.coerce.number().positive().default(DEFAULT_TICKET_TTL_HOURS),
   PORT: z.coerce.number().default(8787),
   DATABASE_PATH: z.string().default("../.data/app.db"),
   /** Public base URL of this server; when set, CREEM webhooks are delivered over HTTP instead of polled. */
   PUBLIC_URL: z.string().url().optional(),
   /** "test" uses test-api.creem.io (sandbox stores, test cards); "prod" uses api.creem.io. */
   CREEM_MODE: z.enum(["test", "prod"]).default("test"),
-  /** The platform's own CREEM store (sells agent credits). In test mode a sandbox is created when unset. */
+  /** The platform's CREEM store sells credit packs and Season tickets. In test mode a sandbox is created when unset. */
   PLATFORM_CREEM_API_KEY: z.string().optional(),
   PLATFORM_CREEM_STORE_ID: z.string().optional(),
   /** Without a key, Keenable search and fetch use the keyless public endpoints (1,000 requests/hour per IP). */
