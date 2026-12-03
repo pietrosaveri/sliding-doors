@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { forecast, HORIZON, quantile, type ForecastInput } from "../../src/agents/forecast.js";
+import { capShares, forecast, HORIZON, quantile, type ForecastInput } from "../../src/agents/forecast.js";
 import { addMonths, monthRange, type RevenueMonth, type TwinRevenueHistory } from "../../src/agents/revenue-history.js";
 import type { Twin } from "../../src/agents/scout.js";
 import type { Traction } from "../../src/domain/traction.js";
@@ -157,5 +157,26 @@ describe("forecast by analogy", () => {
     const estimated = history(third, "2022-01", steady.months.map((m) => m.revenue), "interpolated");
     const g = forecast(input({ histories: { Grower: history(grower, "2022-01", growerValues, "interpolated"), Fallen: history(fallen, "2023-01", fallenValues, "interpolated"), Steady: estimated }, twins: [grower, fallen, third] }));
     expect(g.validation.cases).toBe(0);
+  });
+});
+
+describe("guards", () => {
+  it("caps any one twin at 35% of the forecast, giving the rest to the others in proportion", () => {
+    const shares = capShares([70, 10, 10, 5, 5], 0.35);
+    expect(shares[0]).toBeCloseTo(0.35, 6);
+    expect(shares.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
+    expect(shares[1]! / shares[3]!).toBeCloseTo(2, 6);
+    // Two twins can't both stay under 35%: their weights are kept as they are.
+    expect(capShares([9, 1], 0.35)).toEqual([0.9, 0.1]);
+  });
+
+  it("leaves out the current, partial month of a twin's history", () => {
+    // A twin whose current month has only a few days of revenue: it must not read as a collapse.
+    const months = monthRange("2025-01", "2026-03").map((_, i) => Math.round(100000 * 2 ** (i / 6)));
+    months[months.length - 1] = 500;
+    const partial = twin("Partial", "alive");
+    const f = forecast(input({ histories: { ...input().histories, Partial: history(partial, "2025-01", months) }, twins: [grower, fallen, partial] }));
+    const chart = f.chart.twins.find((t) => t.twin === "Partial");
+    expect(chart?.points.some((p) => p.month === "2026-03") ?? false).toBe(false);
   });
 });

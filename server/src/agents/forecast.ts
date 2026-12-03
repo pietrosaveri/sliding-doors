@@ -32,6 +32,8 @@ const FACTOR_EFFECT = 0.3;
 const NEW_FACTOR_EFFECT = 0.15;
 /** A future can't grow our revenue more than this in a year (one tiny early month mustn't explode a line). */
 const MAX_MULTIPLE = 100;
+/** No single twin carries more than this share of the forecast: with few comparable twins, one mustn't decide it alone. */
+const MAX_SHARE = 0.35;
 
 export interface ForecastInput {
   traction: Traction | null;
@@ -110,7 +112,7 @@ export function forecast(input: ForecastInput): Forecast {
   const notes: string[] = [];
   const ours = ourSeries(input.traction);
   const level = ourLevel(ours, now, input.traction?.mrr ?? 0);
-  const series = twinSeries(input, eurToUsd, notes);
+  const series = twinSeries(input, eurToUsd, notes, monthOf(now));
   const nk = input.newFactors.filter((f) => f.kind === "killer").length;
   const nf = input.newFactors.filter((f) => f.kind === "favor").length;
   const base = {
@@ -179,8 +181,8 @@ function analogsFor(level: number, series: Series[], input: ForecastInput, nk: n
     raw.push({ twin: s.twin.name, status: s.twin.status, matchedMonth: s.months[t0]!.month, matchedRevenue: Math.round(at), sizeRatio: round3(sizeRatio), dataQuality: round3(dataQuality), relevance: round3(relevance), reasons, path: path.map(Math.round), closesAfter });
     weights.push(sizeFit * dataQuality * relevance);
   }
-  const total = weights.reduce((a, b) => a + b, 0);
-  const analogs = raw.map((a, i) => ({ ...a, weight: total > 0 ? round3(weights[i]! / total) : 0 })).sort((a, b) => b.weight - a.weight);
+  const shares = capShares(weights, MAX_SHARE);
+  const analogs = raw.map((a, i) => ({ ...a, weight: round3(shares[i]!) })).sort((a, b) => b.weight - a.weight);
   return { analogs, skipped };
 }
 
@@ -307,11 +309,14 @@ function ourLevel(ours: { month: string; revenue: number }[], now: Date, mrr: nu
   return { value: Math.round(thisMonth / Math.max(0.1, elapsedShare(now.toISOString()))), basis: "This month's CREEM-verified revenue, as a monthly run rate" };
 }
 
-function twinSeries(input: ForecastInput, eurToUsd: number, notes: string[]): Series[] {
+/** The twins' revenue series, up to the last full month: the current month is partial and would read as a collapse. */
+function twinSeries(input: ForecastInput, eurToUsd: number, notes: string[], current: string): Series[] {
   const out: Series[] = [];
   for (const twin of input.twins) {
-    const h = input.histories[twin.name];
-    if (!h || h.months.length === 0) continue;
+    const full = input.histories[twin.name];
+    if (!full) continue;
+    const h = { ...full, months: full.months.filter((m) => m.month < current) };
+    if (h.months.length === 0) continue;
     if (toEur(1, h.currency, eurToUsd) === null) {
       notes.push(`${twin.name}: revenue in ${h.currency} can't be compared with ours, left out.`);
       continue;
@@ -336,6 +341,35 @@ function toEurMonth(s: Series, i: number, input: ForecastInput): number {
 }
 
 // ---------- maths ----------
+
+/**
+ * Weights → shares adding up to 1, none above `cap`. Shares over the cap are cut
+ * to it and the excess goes to the others in proportion to their weights, until
+ * none is over. With too few twins to respect the cap (fewer than 1/cap), the
+ * shares stay as weighted: forcing them equal would throw the weights away.
+ */
+export function capShares(weights: number[], cap: number): number[] {
+  const n = weights.length;
+  const total = weights.reduce((a, b) => a + b, 0);
+  if (n === 0 || total <= 0) return weights.map(() => 0);
+  const shares = weights.map((w) => w / total);
+  if (n * cap < 1) return shares;
+  const limit = cap;
+  const fixed = new Set<number>();
+  for (let round = 0; round < n; round++) {
+    const over = shares.map((s, i) => (!fixed.has(i) && s > limit + 1e-12 ? i : -1)).filter((i) => i >= 0);
+    if (over.length === 0) break;
+    for (const i of over) {
+      shares[i] = limit;
+      fixed.add(i);
+    }
+    const left = 1 - [...fixed].reduce((a, i) => a + shares[i]!, 0);
+    const free = shares.map((_, i) => i).filter((i) => !fixed.has(i));
+    const freeWeight = free.reduce((a, i) => a + weights[i]!, 0);
+    for (const i of free) shares[i] = freeWeight > 0 ? (left * weights[i]!) / freeWeight : left / free.length;
+  }
+  return shares;
+}
 
 /** Weighted quantile: the smallest value whose cumulative weight reaches q. */
 export function quantile(values: { value: number; weight: number }[], q: number): number {
