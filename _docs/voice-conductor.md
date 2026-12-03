@@ -218,7 +218,7 @@ If it works well, the same tool-loop code is the starting point for making Scout
 **Ownership:** backend: `agents/conductor.ts`, `routes/voice.ts`, contract update. UI team: everything in §5.3.
 
 ## 7. Open questions
-1. Does our Keenable key have `realtime` mode turned on? (It needs an account with realtime enabled.)
+1. ~~Does our Keenable key have `realtime` mode turned on?~~ **Yes, checked 3 Dec 2026:** `mode: "realtime"` returns 200 with results. Measured from the laptop, 5 results: realtime 0.40–0.91 s, pro 0.44–0.88 s (round trip, including network). Search is not the slow part of a spoken turn; Claude is.
 2. Which model and effort give a first spoken word under 2 s on the demo laptop?
 3. Narration on by default during the demo, or only after the first sale?
 4. Language: English only for the demo?
