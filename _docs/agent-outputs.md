@@ -1,6 +1,6 @@
 # Our agents and what they return
 
-What each backend agent does, when it runs, and what it gives back, as of 3 Dec 2026. Exact JSON shapes and endpoints are in [API_CONTRACT.md](../API_CONTRACT.md); this file explains what the data means, how much of it there is, and how far to trust it.
+What each backend agent does, when it runs, and what it gives back, as of 3 Dec 2026 (after the Seizury preparation, the new risk policy and ticket v2). Exact JSON shapes and endpoints are in [API_CONTRACT.md](../API_CONTRACT.md); this file explains what the data means, how much of it there is, and how far to trust it.
 
 ## Overview
 
@@ -11,9 +11,9 @@ What each backend agent does, when it runs, and what it gives back, as of 3 Dec 
 | [Backtester](#backtester) | Pietro | Replays the method on a real company as of a past date | Before the demo (minutes) | Keenable, Claude |
 | [Launcher](#launcher) | Pietro | Price tiers learned from the twins, created as real CREEM products | Before the demo | Keenable, Claude, CREEM |
 | [Watcher](#watcher) | Sebastiano | Every sale: verified traction, payouts, investor checks | Live, every few seconds | CREEM |
-| [Matchmaker](#matchmaker) | Sebastiano | Theses vs traction, alerts, anonymous profiles, intros, tickets | Live | none (CREEM credits via the wallet) |
+| [Matchmaker](#matchmaker) | Sebastiano | Theses vs traction, alerts, anonymous profiles | Live | none |
 | [Dealmaker](#dealmaker) | Sebastiano | Revenue-share split, estimated payouts, removal at the cap | Live | CREEM splits |
-| [Wallet and agent desk](#wallet-and-agent-desk) | Sebastiano | Investors' credits: packs, intro fares, paid queries for their own AI agents | Live | CREEM Customer Credits |
+| [Tickets and wallets](#tickets-and-wallets) | Matteo (ticket v2), Sebastiano | Tickets in both directions with a 7-day answer guarantee; plans, allowances, credits and earned tickets for both sides; paid queries for investors' AI agents | Live | CREEM Customer Credits and subscriptions |
 | [Killer watch](#killer-watch) | Matteo | News that a cause that killed a twin is coming back | Daily monitors, pulled every minute | Keenable Monitors |
 | [Market intelligence](#market-intelligence) | Matteo | What funds actually invest in; who backed our twins | On demand (20 s to 1.5 min), then cached | Keenable SELECT |
 | [Fund watch](#fund-watch) | Matteo | Newly launched funds that match our sector | Daily monitor | Keenable Monitors |
@@ -24,7 +24,7 @@ What each backend agent does, when it runs, and what it gives back, as of 3 Dec 
 - **Every research claim has a source.** Claims carry `evidence: { url, quote, capturedAt, publishedAt }[]`. A quote is kept only if its words appear on a page Keenable actually returned (`server/src/domain/evidence.ts`); otherwise the claim is dropped before it is stored. So anything the UI receives can be shown with its quote and link.
 - **Expensive work runs once and is cached.** Research results live in the database (`research` table, one entry per startup and step). Reading them is instant; recomputing costs Claude and Keenable calls. Live demo moments never wait on research.
 - **Numbers say what they are.**
-  - *Verified*: MRR, subscribers, revenue, churn come from CREEM's own aggregates.
+  - *Verified*: MRR, subscribers, revenue, churn come from CREEM's own aggregates. **Exception:** a startup can carry a first-year baseline that is demo data, not verified (see [Watcher](#watcher)).
   - *Estimated*: split payouts and repayment progress are computed by us; CREEM doesn't report split payouts.
   - *Pledged / confirmed*: investor capital is paid outside the platform; it's "pledged" until the founder confirms it arrived.
   - *Reported / estimated*: twin curves come from the twins' own pages or from our approximation, never from their revenue.
@@ -44,17 +44,17 @@ Startups that tried the same idea or business model years before, dead ones firs
 
 | Field | Meaning |
 |---|---|
-| `name`, `url` | The company and its own website (looked up separately when the search didn't show it) |
+| `name`, `url` | The company and its own website. When the search didn't show it, it is looked up: only a domain matching the twin's name counts, and when several match (hasura.com, hasura.io), the one Time Machine captured over the most months wins |
 | `status` | `dead`, `pivoted`, `acquired`, `alive` or `unknown` |
 | `startYear`, `endYear` | When it started and ended, if the sources say |
 | `similarity` | One sentence: how it resembles our startup |
 | `evidence` | At least one quote |
 
-**How much:** up to 6 (enforced). Claude is asked to put dead ones first and include at most two still operating (an instruction, not enforced). **Event:** `twins_found`.
+**How much:** up to 6, of which at most 2 still operating (both enforced). The fallen come first; the survivors are kept as green signals next to them. **Event:** `twins_found`.
 
 ### Killers
 
-Why each dead or pivoted twin failed, from searches like "<twin> shut down why" and "<twin> post-mortem".
+Why each dead, pivoted or acquired twin failed or stalled. Four searches per twin: "shut down why", "post-mortem lessons", "bankruptcy administration liquidation recall" and "closed discontinued acquired layoffs" (with the sector, so short names stay unambiguous), plus the quotes that made it a twin.
 
 | Field | Meaning |
 |---|---|
@@ -64,11 +64,13 @@ Why each dead or pivoted twin failed, from searches like "<twin> shut down why" 
 | `diedAround` | When it failed (ISO date), if stated |
 | `evidence` | Quotes |
 
-**How much:** up to 3 per dead or pivoted twin, most important first; none when the sources don't say why. **Event:** `killers_found`.
+**How much:** up to 3 per dead, pivoted or acquired twin, most important first; none when the sources don't say why. **Event:** `killers_found`.
+
+**Market causes vs lessons.** Seven categories are *market causes* (no distribution channel, nobody pays, price, market not ready, regulation, competition, technology): they get a why-now verdict and count in the risk. `team` and `ran_out_of_money` are the twin's own lessons: shown, but not checked by why-now and not scored.
 
 ### Why now
 
-For each killer: is that cause still out there? Claude writes one indicator search (e.g. "digital therapeutics reimbursement Germany"), which runs twice: on the web as it was when the twin died (`then.asOf` = `diedAround`, or mid-year of the twin's end year), and on pages published in the last 18 months (`now`).
+For each killer that is a market cause: is it still out there? Claude writes one indicator search (e.g. "digital therapeutics reimbursement Germany"), which runs for two moments. **Then** (`then.asOf` = `diedAround`, or mid-year of the twin's end year): the web as it stood at that date, plus pages published before it (old pages were often crawled later). **Now**: pages published in the last 18 months.
 
 | Field | Meaning |
 |---|---|
@@ -78,21 +80,21 @@ For each killer: is that cause still out there? Claude writes one indicator sear
 | `explanation` | Two sentences: then vs now |
 | `insufficientEvidence` | `true` when either side had no grounded quote; the verdict is then forced to `unclear` |
 
-**How much:** one per killer. **Event:** `why_now_ready`. These verdicts also set the default deal risk (see [Dealmaker](#dealmaker)).
+**How much:** one per market-cause killer. **Event:** `why_now_ready`. These verdicts, with the surviving twins, set the risk (see [Dealmaker](#dealmaker)).
 
 ### Twins' history
 
-Each twin's own website as Keenable's Time Machine captured it over the years: home, pricing and about pages, at up to 5 moments spread across the captured months.
+Each twin's own website as Keenable's Time Machine captured it over the years: home, pricing, about, careers, jobs and team pages, at up to 5 moments spread across the captured months. For a dead twin, captures after its end year are ignored: its domain often belongs to someone else by then.
 
 | Field | Meaning |
 |---|---|
 | `asOf` | When the pages were captured |
 | `tagline` | The site's positioning line, verbatim |
 | `priceTiers` | `{ name, price }` as written ("$29/month", "Free") |
-| `teamSize`, `openJobs` | Only when the pages state a number |
+| `teamSize`, `openJobs` | Only when the pages state a number (open jobs: the roles a careers or jobs page lists) |
 | `sources`, `evidence` | The captured pages used, and quotes |
 
-**How much:** up to 5 snapshots per twin, keyed by twin name. Twins without a website, or never captured, have none. Slow (about 90 Claude calls for 6 twins); it resumes twin by twin. **Event:** `history_progress` per twin.
+**How much:** up to 5 snapshots per twin, keyed by twin name. Twins without a website, never captured, or captured only after they closed have none. Slow (about 90 Claude calls for 6 twins); it resumes twin by twin. **Event:** `history_progress` per twin.
 
 **Quality depends on the startup chosen:** billboards are only as good as the twins' captured pricing pages (see [possible_startups.md](possible_startups.md)).
 
@@ -127,9 +129,9 @@ Proof that the method works: runs twins, killers and why-now on a real company *
 | Field | Meaning |
 |---|---|
 | `case` | The company and the date replayed |
-| `predicted` | Risk level, twins, killers and verdicts as of that date |
+| `predicted` | Risk level, twins, killers and verdicts as of that date, plus the survivors, the risk score and its reasons (missing on older results) |
 | `actual` | Outcome (`dead`, `pivoted`, `acquired`, `alive`, `unknown`), explanation, quotes |
-| `correct` | `true`/`false` (high risk vs died or pivoted, low risk vs survived or bought); `null` when the risk was medium, no verdict had sourced evidence, or the outcome is unknown |
+| `correct` | `true`/`false` (high risk vs died or pivoted, low risk vs survived or bought); `null` when the risk was medium, there was no sourced signal at all, or the outcome is unknown. `dead` includes bankruptcy or liquidation even if the assets were then sold; `acquired` means bought as a going business |
 | `limitations` | What the replay can't rule out (e.g. Claude's own knowledge of the future) |
 
 Runs in the background (`POST /backtests`, events `backtest_step` / `backtest_done`); results are cached and listed by `GET /backtests`. At most 4 causes are checked per replay.
@@ -159,16 +161,18 @@ Reacts to CREEM events on each startup's store: webhooks when deployed, otherwis
 
 **Every sale:** records the payment once (a subscription sale arrives twice from CREEM and counts once), pays out active deals ([Dealmaker](#dealmaker)), refreshes traction and re-checks every investor's thesis ([Matchmaker](#matchmaker)). Each step is recorded, so a failure halfway (e.g. CREEM down) resumes on the next delivery without counting anything twice.
 
-**Traction** (`traction` in `GET /startups/:id`), from CREEM aggregates only, never customer names:
+**Traction** (`traction` in `GET /startups/:id`), from CREEM aggregates, never customer names:
 
 | Field | Meaning |
 |---|---|
 | `mrr` | Monthly recurring revenue, minor units |
 | `activeSubscriptions`, `customers` | Counts |
 | `totalRevenue` | Gross revenue over the last 12 months |
-| `growthPct` | Month over month, `null` with fewer than two months of revenue |
+| `growthPct` | Month over month, `null` with fewer than two months of revenue. With a baseline: MRR growth over the last completed month |
 | `churnPct` | Share of subscriptions that ended, `null` without subscriptions |
 | `series[]` | Monthly gross and net revenue, oldest first |
+
+**First-year baseline (demo data).** `npm run year-one` gives a startup months from before its CREEM store existed (Seizury: 300 customers over Dec 2025 to Nov 2026 at €1,000/year). Live CREEM sales are added on top, so every sale still moves the numbers. **These months are not verified by CREEM, and the response doesn't mark which part is baseline**: say so on stage, or don't call the total "verified".
 
 **Events:** `sale`, `traction_updated`, `churn`.
 
@@ -180,11 +184,11 @@ Checks every investor's thesis against each startup's verified traction, and run
 
 **Thesis check** (one per investor and startup): `matches`, plus one line per rule (sector, country, MRR, subscriptions, growth, churn) with whether it holds and the numbers ("3700 ≥ 2000"). An alert fires only on the day a startup first crosses the bar.
 
-**Match status:** `none` → `alerted` (crossed the thesis) → `intro_requested` (the investor paid the fare) → `matched` (the founder accepted; names revealed) or `declined` (fare refunded).
+**Thesis update** (`PATCH /investors/:id/thesis`): re-checks every startup. An `alerted` match the new thesis no longer fits goes back to `none`; a startup that now fits raises `threshold_crossed`. Intros already requested, matched or declined stay as they are.
+
+**Match status:** `none` → `alerted` (crossed the thesis) → `intro_requested` (a ticket was sent) → `matched` (accepted; names revealed) or `declined` (the fare stays spent). Tickets: see [Tickets and wallets](#tickets-and-wallets).
 
 **Anonymous profile** (in the investor's feed): codename (e.g. "Aurora Line 4F2A"), sector, country, verified traction; the name only once matched.
-
-**Ticket** (one per investor per startup): stamps with who put them and what they were worth: `intro` (investor, 10 credits), `accept` (startup), `return` (startup, credits back), `invest` (investor, pledged amount). Status `requested`, `boarded` or `returned`.
 
 **Events:** `threshold_crossed`, `intro_requested`, `matched`, `intro_declined`.
 
@@ -194,7 +198,12 @@ Checks every investor's thesis against each startup's verified traction, and run
 
 Turns an agreed revenue-share deal into a CREEM split on the startup's store, and tracks it until the investors are repaid.
 
-**Offer** (`POST /startups/:id/offer`): terms sized from verified MRR and risk (amount, share of sales, cap multiple). Default risk comes from the why-now verdicts and is conservative: `high` without verdicts or sourced evidence, `low` only when every killer is verifiably gone.
+**Risk** (`assessRisk` in `server/src/domain/deal.ts`): a balance of sourced market signals.
+- Red −1: a market cause still alive. Green: gone +1, weaker +0.5, each twin still operating +1 (at most 2). `unclear` verdicts and lessons (team, money) add nothing.
+- Score ≥ 1 → `low`, ≤ −1 → `high`, in between `medium`. No sourced signal at all → `high`: unknown risk is never low.
+- The level is in `GET /startups/:id` → `risk` (`null` for investors who can't see the research).
+
+**Offer** (`POST /startups/:id/offer`): terms sized from verified MRR and the risk (amount, share of sales, cap multiple), plus `assessment: { level, score, signals, reasons }` explaining it ("1 market cause that killed a twin still holds", "2 twins still operating").
 
 **Deal:**
 
@@ -212,16 +221,33 @@ Investors pay their capital to the startup directly; the founder confirms receip
 
 ---
 
-## Wallet and agent desk
+## Tickets and wallets
 
-Investors' credits are CREEM Customer Credits, sold as packs (100 credits, €49) on the platform's own store.
+Ticket v2 (Matteo; design in [design/tickets.md](../design/tickets.md)). **A ticket buys an answer within 7 days, not a yes.**
 
-| What | Cost |
+**Ticket** (one per investor–startup pair, in either direction):
+
+| Field | Meaning |
 |---|---|
-| Asking for an intro | 10 credits, refunded if the founder declines |
-| One query from the investor's own AI agent (`POST /agent/startups`) | 1 credit |
+| `direction` | `investor_to_startup` (the investor asks to board) or `startup_to_investor` (the startup invites the investor) |
+| `status` | `requested` → `boarded` (yes), `declined` (no: the fare stays spent) or `returned` (no answer in time: paid back) |
+| `paidWith` | `earned`, `allowance` or `credits`: what paid for it, and what comes back on a return |
+| `expiresAt` | When the answer is due (default 7 days), `null` once answered |
+| `stamps[]` | `intro` / `invite` (sender), `accept` / `decline` (receiver), `return` (platform), `invest` (investor, pledged amount), each with who and what it was worth |
 
-`GET /investors/:id/wallet` gives the balance (`null` before the first pack) and the fares. A paid pack is granted exactly once even if CREEM's event is delivered several times. **Events:** `credits_granted`, `agent_query`.
+A ticket can be sent only when the startup's verified traction matches the investor's thesis, one open ticket per pair. An investor's ticket keeps the startup anonymous until boarded; a startup's invitation shows its name at once.
+
+**Wallets** (`GET /investors/:id/wallet`, `GET /startups/:id/wallet`): `plan` (`free` or `season`), `credits` (`null` before the first pack), `earned` (founders only), `allowance` (included, used, resets at), `fares` (ticket 10 credits, agent query 1), `ticketTtlHours`. A ticket is paid in this order: earned tickets, the monthly allowance, then credits; `402` when nothing is left.
+
+**Plans** (`GET /plans`): Free (2 tickets a month), Season ticket (founder €29/month: 5 tickets; investor €149/month: 20 tickets and the agent API), bought as CREEM subscriptions on the platform store. Credit packs: €49 for 100 credits, for both sides.
+
+**Earned tickets:** a founder gets one ticket the first time verified MRR reaches €1k, €5k, €10k, then every further €10k.
+
+**Agent queries** (`POST /agent/startups`, bearer token): verified anonymous profiles matching a thesis, 1 credit per call.
+
+A paid pack or plan is granted exactly once even if CREEM's event is delivered several times.
+
+**Events:** `intro_requested`, `invite_sent`, `matched`, `intro_declined`, `invite_declined`, `ticket_returned`, `credits_granted`, `plan_changed`, `tickets_earned`, `agent_query`.
 
 ---
 
