@@ -7,8 +7,16 @@
  * payouts through the API, so these figures are our own estimate.
  */
 export const SPLIT_FEE = 0.02;
-/** CREEM allows at most 10 recipients and shares summing to at most 100%. */
+/**
+ * CREEM split rules: at most 10 recipients, each share a whole percentage from 1 to
+ * 100 (CREEM answers "amount must be an integer number" otherwise, checked live on
+ * 3 Dec 2026), all shares summing to at most 100%.
+ */
 export const MAX_SPLIT_RECIPIENTS = 10;
+export const MIN_RECIPIENT_PCT = 1;
+
+/** A deal that can't be set up as agreed. The message says what to change. */
+export class DealValidationError extends Error {}
 
 export interface Investor {
   id: string;
@@ -33,7 +41,7 @@ export interface Participation {
 
 export interface RecipientShare {
   storeId: string;
-  /** Percentage share for the CREEM split recipient (CREEM accepts 1–100). */
+  /** Whole percentage share for the CREEM split recipient (1–100). */
   amount: number;
 }
 
@@ -55,21 +63,62 @@ export function proposeTerms(mrr: number, risk: RiskLevel): DealTerms {
 
 /**
  * Splits the deal's share across investors by how much each funded, plus an
- * optional platform cut. CREEM shares are whole-ish percentages ≥ 1, so each
- * recipient gets at least 1%.
+ * optional platform cut on top.
+ *
+ * The investors' shares always add up to exactly `terms.sharePct`: never more,
+ * never less. CREEM takes whole percentages only, so each investor's exact share
+ * (sharePct × weight) is rounded by largest remainder: everyone gets the whole part,
+ * and the points left over go to the largest fractions (the bigger stake wins a tie).
+ * When that can't give every investor at least 1%, or the deal breaks another CREEM
+ * rule, it throws a DealValidationError that says what to change, instead of
+ * quietly altering the agreement.
  */
 export function splitRecipients(terms: DealTerms, participants: Participation[], platform?: { storeId: string; sharePct: number }): RecipientShare[] {
-  if (participants.length === 0) throw new Error("A deal needs at least one investor");
+  const fail = (message: string): never => {
+    throw new DealValidationError(message);
+  };
+  const n = participants.length;
+  if (n === 0) fail("A deal needs at least one investor");
   const total = participants.reduce((s, p) => s + p.weight, 0);
-  if (Math.abs(total - 1) > 1e-6) throw new Error("Investor weights must add up to 1");
-  const recipients: RecipientShare[] = participants.map((p) => ({
-    storeId: p.investor.storeId,
-    amount: Math.max(1, round2(terms.sharePct * p.weight)),
-  }));
-  if (platform) recipients.push({ storeId: platform.storeId, amount: Math.max(1, platform.sharePct) });
-  if (recipients.length > MAX_SPLIT_RECIPIENTS) throw new Error(`CREEM splits take at most ${MAX_SPLIT_RECIPIENTS} recipients`);
+  if (Math.abs(total - 1) > 1e-6) fail(`Investor weights must add up to 1 (they add up to ${round4(total)})`);
+  if (n + (platform ? 1 : 0) > MAX_SPLIT_RECIPIENTS) {
+    fail(`CREEM splits take at most ${MAX_SPLIT_RECIPIENTS} recipients: this deal has ${n} investors${platform ? " plus the platform cut" : ""}`);
+  }
+
+  const stores = [...participants.map((p) => p.investor.storeId), ...(platform ? [platform.storeId] : [])];
+  const repeated = stores.find((s, i) => stores.indexOf(s) !== i);
+  if (repeated) fail(`CREEM store ${repeated} appears twice in the split: list each investor once, and keep the platform's store separate from the investors'`);
+
+  const S = terms.sharePct;
+  if (!Number.isInteger(S)) fail(`CREEM splits use whole percentages: make the share ${Math.floor(S) || 1}% or ${Math.ceil(S)}%, not ${S}%`);
+  if (platform && !Number.isInteger(platform.sharePct)) fail(`CREEM splits use whole percentages: make the platform cut a whole number, not ${platform.sharePct}%`);
+  if (S < n * MIN_RECIPIENT_PCT) {
+    fail(`A ${S}% share can't be split across ${n} investors: CREEM needs at least ${MIN_RECIPIENT_PCT}% per recipient. Raise the share to at least ${n * MIN_RECIPIENT_PCT}% or invite fewer investors`);
+  }
+
+  // Largest remainder: whole parts first, then one point each to the largest fractions.
+  const exact = participants.map((p, i) => ({ i, raw: S * p.weight, weight: p.weight }));
+  const shares = exact.map((e) => Math.floor(e.raw + 1e-9));
+  let left = S - shares.reduce((s, a) => s + a, 0);
+  const byFraction = [...exact].sort((a, b) => b.raw - Math.floor(b.raw + 1e-9) - (a.raw - Math.floor(a.raw + 1e-9)) || b.weight - a.weight || a.i - b.i);
+  for (const e of byFraction) {
+    if (left <= 0) break;
+    shares[e.i]!++;
+    left--;
+  }
+  const short = exact.find((e) => shares[e.i]! < MIN_RECIPIENT_PCT);
+  if (short) {
+    const investor = participants[short.i]!.investor;
+    fail(
+      `${investor.name} would get ${round4(short.raw)}% of sales, which rounds to ${shares[short.i]}%: CREEM needs at least ${MIN_RECIPIENT_PCT}% per recipient. ` +
+        `Give ${investor.name} a weight of at least ${round4(MIN_RECIPIENT_PCT / S)}, or raise the share`,
+    );
+  }
+
+  const recipients: RecipientShare[] = participants.map((p, i) => ({ storeId: p.investor.storeId, amount: shares[i]! }));
+  if (platform) recipients.push({ storeId: platform.storeId, amount: platform.sharePct });
   const sum = recipients.reduce((s, r) => s + r.amount, 0);
-  if (sum > 100) throw new Error("Split shares cannot exceed 100%");
+  if (sum > 100) fail(`Split shares add up to ${sum}%, more than the 100% CREEM allows`);
   return recipients;
 }
 
@@ -106,6 +155,6 @@ export function repaymentState(terms: DealTerms, repaid: number): RepaymentState
   };
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
 }

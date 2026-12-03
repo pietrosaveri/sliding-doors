@@ -5,7 +5,7 @@ import * as z from "zod/v4";
 import { createSandbox, creemClient, type CreemMode, type Sandbox } from "../clients/creem.js";
 import type { CreemGateway } from "../clients/creem-gateway.js";
 import { KeenableError, type KeenableClient } from "../clients/keenable.js";
-import { proposeTerms, repaymentState, type RiskLevel } from "../domain/deal.js";
+import { DealValidationError, proposeTerms, repaymentState, type RiskLevel } from "../domain/deal.js";
 import type { Thesis } from "../domain/thesis.js";
 import { FARES, ticketValue } from "../domain/ticket.js";
 import { Dealmaker } from "../agents/dealmaker.js";
@@ -58,6 +58,7 @@ export function createApp(deps: AppDeps) {
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
     if (err instanceof MissingResearchError) return c.json({ error: err.message }, 409);
     if (err instanceof z.ZodError) return c.json({ error: "Invalid request", issues: err.issues }, 400);
+    if (err instanceof DealValidationError) return c.json({ error: err.message }, 400);
     if (err instanceof UnauthorizedError) return c.json({ error: err.message }, 401);
     if (err instanceof InsufficientCreditsError) return c.json({ error: err.message }, 402);
     if (err instanceof KeenableError && err.isUnavailable) return c.json({ error: err.message, needs: "keenable" }, 503);

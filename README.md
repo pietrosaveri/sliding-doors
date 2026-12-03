@@ -61,6 +61,7 @@ Live tests create throwaway CREEM sandbox stores (they expire after 7 days).
 
 - `POST https://test-api.creem.io/v1/sandboxes` creates a test store with no account. Send a named `User-Agent`.
 - Splits work between sandbox stores in test mode. CREEM doesn't expose split payouts through the API, so we compute them: `(amount_paid − tax) × 0.98 × share`.
+- Split shares must be **whole percentages** (1–100). `2.5` gets `400 "recipients.0.amount must be an integer number"`, so a syndicate's shares are rounded to whole points that still add up to the agreed total (`server/src/domain/deal.ts`).
 - A subscription sale fires both `checkout.completed` and `subscription.paid` for the same transaction: dedupe on the transaction id.
 - `delivery_mode: "cli"` webhooks queue events you pull with `listPendingEvents` + `acknowledgeEvent`, so no public URL is needed. Events keep their `creem-signature`.
 - One-time products must **not** send `billing_period` (CREEM rejects even `"once"`).

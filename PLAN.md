@@ -211,8 +211,9 @@ Priority: **P0** = correctness/privacy fixes before a shared demo; **P1** = inte
 - [ ] **B04 · Do not treat unknown risk as low risk** — F5, F19. `riskFromWhyNow` in `server/src/http/app.ts` returns `low` when all verdicts are `unclear`, because none is `still_alive`.
   - **Done when:** missing or inconclusive evidence follows an explicit conservative policy rather than implying low risk. Cover all-unclear verdicts and mixtures of supported and unsupported results, including the terms proposed from them.
 
-- [ ] **B05 · Preserve the agreed syndicate percentage** — F19–F20. `splitRecipients` in `server/src/domain/deal.ts` raises every recipient to at least 1%, silently increasing the total share. Reproduction: a 6% deal with nine equally weighted investors produces a 9% investor split.
+- [x] **B05 · Preserve the agreed syndicate percentage** — F19–F20. `splitRecipients` in `server/src/domain/deal.ts` raises every recipient to at least 1%, silently increasing the total share. Reproduction: a 6% deal with nine equally weighted investors produces a 9% investor split.
   - **Done when:** allocations preserve the agreed investor total within the provider's precision, with any platform cut shown separately; reject infeasible allocations with an actionable validation error rather than changing the agreement. Cover small/unequal weights, rounding, duplicate recipients and the recipient limit.
+  - **Done (3 Dec, Sebastiano):** checked live: CREEM accepts only whole split percentages (2.5 and 33.33 get `400 "amount must be an integer number"`), so the old two-decimal rounding would also have failed outright. Investor shares are now whole percentages by largest remainder, summing exactly to `sharePct`; the platform cut is added on top. A deal that can't be kept as agreed answers `400` with what to change (fractional %, fewer points than investors, a stake rounding to 0%, duplicate stores, more than 10 recipients, total over 100%). Covered by `server/test/unit/deal-split.test.ts`.
 
 ### P1 · Integration, data and demo readiness
 

@@ -95,7 +95,7 @@ interface Match { investorId: string; startupId: string; matches: boolean; check
 interface TicketStamp { action: "intro" | "accept" | "return" | "invest"; by: "investor" | "startup"; credits: number; amount: number; ref: string | null; at: number }
 interface Ticket { id: string; investorId: string; startupId: string; status: "requested" | "boarded" | "returned"; stamps: TicketStamp[]; value: { credits: number; invested: number } }
 
-interface DealTerms { amount: number; sharePct: number; capMultiple: number }  // amount in cents, sharePct 0–50, cap 1–3×
+interface DealTerms { amount: number; sharePct: number; capMultiple: number }  // amount in cents, sharePct a whole number 1–50, cap 1–3×
 interface Repayment { cap: number; repaid: number; remaining: number; progress: number /* 0–1 */; capReached: boolean }
 interface Deal {
   id: string; startupId: string; terms: DealTerms; splitId: string | null;
@@ -285,7 +285,8 @@ Job `status`: `queued | running | done | failed`. Step `status`: `queued | runni
   "platform": { "storeId": "...", "sharePct": 1 },
   "requireMatch": true }
 ```
-Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. Creates the real CREEM split; stamps `invest` on each ticket · event `deal_opened`. `409` if an investor hasn't matched, or the startup already has an active deal. [planned] B05 (Sebastiano): today each recipient is raised to at least 1%, which can inflate the total. It will instead answer `400` with a clear message when the agreed % can't be split that way.
+Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. Creates the real CREEM split; stamps `invest` on each ticket · event `deal_opened`. `409` if an investor hasn't matched, or the startup already has an active deal.
+[live] B05: CREEM split shares are **whole percentages, at least 1% each**. `sharePct` and `platform.sharePct` must be whole numbers. The investors' shares always add up to exactly `sharePct`. Each one is `sharePct × weight` rounded by largest remainder, e.g. 8% at 1/3 each gives `[3, 3, 2]`. The platform cut goes on top. `Deal.recipients[].sharePct` holds the rounded shares actually used. When the agreement can't be kept, the answer is `400 { error }` and no split is created; the message says what to change. Cases: a fractional %, fewer % points than investors (6% across 9), an investor whose stake rounds to 0%, the same CREEM store twice, more than 10 recipients, or more than 100% in total.
 [planned] B09: the `invest` stamp is the **pledged** amount. Opening a deal doesn't move or verify the investor's money; how capital moves is a pending team decision. Don't present it as money received.
 
 **[live] `POST /startups/:id/deals/verify`** → `{ missing: string[] }` (deal ids whose split was deleted)
