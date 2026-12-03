@@ -1,0 +1,113 @@
+.agents {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 48px 24px;
+}
+.agents-card {
+  width: min(680px, 100%);
+  display: grid;
+  gap: 20px;
+  justify-items: start;
+}
+/* --p (0–1) is set every frame; the train's left edge runs from the start of the bar to its end. */
+.agents-track {
+  --p: 0;
+  --train: 104px;
+  position: relative;
+  width: 100%;
+  height: 64px;
+  margin: 8px 0;
+}
+.agents-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50px;
+  height: 10px;
+  border-radius: 5px;
+  background: repeating-linear-gradient(90deg, #8a5a3b 0 6px, transparent 6px 16px), var(--surface-soft);
+}
+.agents-fill {
+  position: absolute;
+  left: 0;
+  top: 50px;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--primary);
+  /* The fill reaches the train's nose: full when the train arrives at the end. */
+  width: calc((100% - var(--train)) * var(--p) + var(--train));
+}
+.agents-train {
+  position: absolute;
+  left: calc((100% - var(--train)) * var(--p));
+  top: 2px;
+  width: var(--train);
+  height: 52px;
+}
+.agents-train-canvas {
+  width: 100%;
+  height: 100%;
+}
+.agents-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: grid;
+  gap: 8px;
+}
+.step {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px 18px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  transition: opacity 0.3s;
+}
+.step div {
+  display: grid;
+  gap: 3px;
+}
+.step b {
+  font-weight: 600;
+}
+.step span {
+  font-size: 13px;
+  color: var(--stone);
+}
+.step-queued {
+  opacity: 0.45;
+}
+.step-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--faint);
+}
+.step-running .step-dot {
+  border-color: var(--primary);
+  border-top-color: transparent;
+  animation: spin 0.8s linear infinite;
+}
+.step-done .step-dot,
+.step-skipped .step-dot {
+  background: var(--green);
+  border-color: var(--green);
+}
+.step-failed .step-dot {
+  background: var(--red);
+  border-color: var(--red);
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.agents-actions {
+  display: flex;
+  gap: 12px;
+}
