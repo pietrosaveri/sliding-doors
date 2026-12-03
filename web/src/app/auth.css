@@ -17,6 +17,7 @@
  * bottom sits just above the rails: the train runs beside the card, never under it.
  */
 .auth-stage {
+  position: relative;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -33,6 +34,9 @@
 .auth-rails {
   position: absolute;
   inset: 0;
+}
+.auth-card-login + .auth-band {
+  top: 24px;
 }
 
 .auth-card {
@@ -81,6 +85,117 @@
   color: var(--ink);
   text-decoration: underline;
   cursor: pointer;
+}
+
+.country-label {
+  font: 600 13px/1 var(--text);
+  color: var(--charcoal);
+}
+.country-menu {
+  position: relative;
+  min-width: 0;
+}
+.country-menu summary {
+  display: flex;
+  align-items: center;
+  height: 56px;
+  padding-left: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background-color: var(--surface);
+  font: 400 16px var(--text);
+  cursor: pointer;
+}
+.country-menu summary::-webkit-details-marker {
+  display: none;
+}
+.country-menu summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.country-options {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 calc(100% + 4px);
+  max-height: min(220px, 36vh);
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+}
+.country-options label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  cursor: pointer;
+  font: 400 15px var(--text);
+}
+.country-options input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.auth-card .field select,
+.country-menu summary {
+  appearance: none;
+  padding-right: 46px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%23505a63' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 18px center;
+  background-size: 12px 8px;
+}
+
+@media (forced-colors: active) {
+  .auth-card .field select {
+    appearance: auto;
+    background-image: none;
+  }
+}
+
+@media (min-width: 901px) {
+  .auth-stage {
+    padding-top: var(--wordmark-top);
+  }
+  .auth-card {
+    margin-top: 0;
+    margin-right: calc(5vw + 16px);
+  }
+  .auth-card-login {
+    width: min(30rem, 46vw);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .auth-card-signup {
+    width: min(48rem, 56vw, calc(95vw - var(--wordmark-width) - 78px));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .auth-card-signup > :not(.field) {
+    grid-column: 1 / -1;
+  }
+  .auth-card-signup .field {
+    align-content: start;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .auth-card-signup .field input,
+  .auth-card-signup .field select {
+    min-width: 0;
+  }
+  .auth-stage:has(> .auth-card-signup) {
+    padding-bottom: calc(clamp(32px, 11vh, 96px) + 0.15 * var(--h) + 16px);
+  }
+  .auth-card-signup + .auth-band {
+    position: absolute;
+    inset: auto 0 clamp(32px, 11vh, 96px);
+    margin: 0;
+    height: calc(0.85 * var(--h));
+    overflow: hidden;
+  }
+  .auth-card-signup + .auth-band .auth-rails {
+    height: var(--h);
+  }
 }
 
 /* Small screens: the form, then the train band under it. */

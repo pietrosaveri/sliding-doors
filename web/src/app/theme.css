@@ -232,15 +232,27 @@ body {
   box-sizing: border-box;
 }
 
-/* The big logo, the same on the landing and the login page: 1 cm from the left, 2.5 cm above the roof. */
+/* Shared wordmark geometry also sets the desktop login card's top edge. */
+.auth-stage,
+.ride-stage {
+  --wordmark-width: min(calc(1.36 * var(--h)), calc(100vw - 76px));
+  --wordmark-top: calc(max(112px, 17vh) - var(--wordmark-width) * 93 / 784.925 / 2);
+}
 .big-logo {
   position: absolute;
   z-index: 2;
-  left: 38px;
-  width: min(calc(1.36 * var(--h)), calc(100vw - 76px));
-  bottom: calc(100% - 0.156 * var(--h) + 95px);
+  left: var(--ride-inset, 38px);
+  top: var(--wordmark-top);
+  width: var(--wordmark-width);
+  aspect-ratio: 784.925 / 93;
 }
 .big-logo img {
   display: block;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
   width: 100%;
+  height: min(350px, 44vh);
+  object-fit: contain;
+  pointer-events: none;
 }

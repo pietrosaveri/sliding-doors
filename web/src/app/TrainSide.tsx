@@ -25,17 +25,19 @@ interface Props {
   fit?: "all" | "close";
   /** Close-up: where the loco's nose sits, as a fraction of the box width. */
   noseAt?: number;
+  /** Metres to move the train back along the track in close-up. */
+  setback?: number;
   colors?: { body: string; accent: string };
   className?: string;
   /**
    * Close-up only: 0–1, read every frame. 0 = nose at `noseAt`; 1 = the train has driven
-   * on (right) until only `tailShow` metres of its last car are left at the right edge. The rails stay put.
+   * on until the rear of the last car reaches `tailAt`, a fraction of the viewport width.
    */
   drive?: () => number;
-  tailShow?: number;
+  tailAt?: number;
 }
 
-export function TrainSide({ cars = FULL, rails = true, bob = true, fit = "all", noseAt = 0.86, colors = OURS, className, drive, tailShow = 0.55 }: Props) {
+export function TrainSide({ cars = FULL, rails = true, bob = true, fit = "all", noseAt = 0.86, setback = 0, colors = OURS, className, drive, tailAt }: Props) {
   return (
     <div className={className}>
       <Canvas orthographic camera={{ position: [20, 0.5, 0], zoom: 60, near: 0.1, far: 100 }} dpr={[1, 2]} gl={{ alpha: true }}>
@@ -49,7 +51,7 @@ export function TrainSide({ cars = FULL, rails = true, bob = true, fit = "all", 
           ) : (
             <>
               <CloseUp noseAt={noseAt} />
-              <Train cars={cars} rails={rails} bob={bob} longRails colors={colors} drive={drive} noseAt={noseAt} tailShow={tailShow} />
+              <Train cars={cars} rails={rails} bob={bob} longRails setback={setback} colors={colors} drive={drive} noseAt={noseAt} tailAt={tailAt} />
             </>
           )}
         </Suspense>
@@ -81,16 +83,18 @@ function Train({
   colors,
   drive,
   noseAt = 0.5,
-  tailShow = 0.55,
+  tailAt = 1,
+  setback = 0,
 }: {
   cars: CarKind[];
   rails: boolean;
   bob: boolean;
   longRails: boolean;
+  setback?: number;
   colors: { body: string; accent: string };
   drive?: () => number;
   noseAt?: number;
-  tailShow?: number;
+  tailAt?: number;
 }) {
   const { size } = useThree();
   const { scene } = useGLTF(MODELS.trains);
@@ -128,11 +132,13 @@ function Train({
   useFrame(({ clock }) => {
     if (bob) built.train.position.y = Math.sin(clock.elapsedTime * 3) * 0.008;
     if (drive) {
-      // From the nose at `noseAt` to the tail standing `tailShow` metres inside the right edge.
+      // Initially the tail is one train length behind the nose.
       const widthM = (size.width / size.height) * CLOSE_HEIGHT;
-      const travel = (1 - noseAt) * widthM + built.along - tailShow;
+      const travel = (tailAt - noseAt) * widthM + built.along;
       // Screen right is -Z from this camera.
-      built.train.position.z = -drive() * travel;
+      built.train.position.z = setback - drive() * travel;
+    } else {
+      built.train.position.z = setback;
     }
   });
 

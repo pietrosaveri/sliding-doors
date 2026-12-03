@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDoors } from "./Doors";
 import { call, go, useSession, type Role } from "./session";
 import { OURS, TrainSide } from "./TrainSide";
@@ -7,20 +7,46 @@ import { OURS, TrainSide } from "./TrainSide";
 const INVESTOR_TRAIN = { body: "#3B4266", accent: "#F2C14E" };
 import "./auth.css";
 
-const COUNTRIES = [
-  ["FI", "Finland"],
-  ["SE", "Sweden"],
-  ["NO", "Norway"],
-  ["DK", "Denmark"],
-  ["EE", "Estonia"],
-  ["DE", "Germany"],
-  ["FR", "France"],
-  ["IT", "Italy"],
-  ["ES", "Spain"],
-  ["NL", "Netherlands"],
-  ["GB", "United Kingdom"],
-  ["US", "United States"],
-] as const;
+import { COUNTRIES } from "./countries";
+
+
+function InvestorCountries() {
+  const [selected, setSelected] = useState<string[]>([]);
+  const menu = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      if (menu.current?.open && !menu.current.contains(event.target as Node)) menu.current.open = false;
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, []);
+
+  return (
+    <div className="field">
+      <span className="country-label" id="countries-label">Countries</span>
+      <details className="country-menu" ref={menu} onKeyDown={(event) => {
+        if (event.key === "Escape" && menu.current?.open) {
+          menu.current.open = false;
+          menu.current.querySelector("summary")?.focus();
+        }
+      }}>
+        <summary aria-labelledby="countries-label countries-value">
+          <span id="countries-value">{selected.length ? COUNTRIES.filter(([code]) => selected.includes(code)).map(([, name]) => name).join(", ") : "Any country"}</span>
+        </summary>
+        <div className="country-options" role="group" aria-labelledby="countries-label">
+          {COUNTRIES.map(([code, name]) => (
+            <label key={code}>
+              <input type="checkbox" name="countries" value={code} checked={selected.includes(code)}
+                onChange={(event) => setSelected(event.target.checked ? [...selected, code] : selected.filter((item) => item !== code))} />
+              {name}
+            </label>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
 
 interface Account {
   id: string;
@@ -79,7 +105,7 @@ export function Auth({ role, mode }: { role: Role; mode: "signup" | "login" }) {
         const list = (v: FormDataEntryValue | null) => String(v ?? "").split(",").map((x) => x.trim()).filter(Boolean);
         const minMrr = Number(form.get("minMrr") || 0) * 100;
         const inv = await call<{ id: string; name: string }>("/investors", {
-          body: { name: form.get("name"), thesis: { sectors: list(form.get("sectors")), countries: list(form.get("countries")).map((c) => c.toUpperCase()), ...(minMrr ? { minMrr } : {}) } },
+          body: { name: form.get("name"), thesis: { sectors: list(form.get("sectors")), countries: form.getAll("countries"), ...(minMrr ? { minMrr } : {}) } },
         });
         enter(inv.id, inv.name);
       }
@@ -94,8 +120,11 @@ export function Auth({ role, mode }: { role: Role; mode: "signup" | "login" }) {
     <div className={`sd auth auth-${role}`}>
       {/* The card first, standing on the rails; below it one full-width band: the train from the left, the logo above it. */}
       <div className="auth-stage">
+        <a className="big-logo" href="#/" aria-label="Sliding Doors, home">
+          <img src="/images/logo.svg" alt="Sliding Doors" />
+        </a>
         <form
-          className="auth-card card"
+          className={`auth-card card auth-card-${mode}`}
           onSubmit={(e) => {
             e.preventDefault();
             void submit(new FormData(e.currentTarget));
@@ -111,7 +140,13 @@ export function Auth({ role, mode }: { role: Role; mode: "signup" | "login" }) {
           <h1 className="display-lg">
             {mode === "signup" ? (role === "startup" ? "Board your train" : "Open your station") : "Welcome back"}
           </h1>
-          <p className="auth-quote">{role === "startup" ? "Four lines about your startup. Our agents do the rest." : "Tell us what you invest in. We ring when a startup's sales cross your bar."}</p>
+          <p className="auth-quote">
+            {role === "startup"
+              ? "Four lines about your startup. Our agents do the rest."
+              : mode === "login"
+                ? "Get alerts when startup sales meet your criteria."
+                : "Tell us what you invest in. We ring when a startup's sales cross your bar."}
+          </p>
 
           {mode === "login" ? (
             <div className="field">
@@ -162,10 +197,7 @@ export function Auth({ role, mode }: { role: Role; mode: "signup" | "login" }) {
                 <input id="sectors" name="sectors" placeholder="AI, SaaS" />
                 <span className="hint">Separate with commas.</span>
               </div>
-              <div className="field">
-                <label htmlFor="countries">Countries</label>
-                <input id="countries" name="countries" placeholder="IT, FI, SE" />
-              </div>
+              <InvestorCountries />
               <div className="field">
                 <label htmlFor="minMrr">Minimum verified MRR (€)</label>
                 <input id="minMrr" name="minMrr" type="number" min="0" placeholder="2000" />
@@ -185,10 +217,7 @@ export function Auth({ role, mode }: { role: Role; mode: "signup" | "login" }) {
           </p>
         </form>
         <div className="auth-band">
-          <TrainSide fit="close" noseAt={0.47} colors={role === "startup" ? OURS : INVESTOR_TRAIN} className="auth-rails" />
-          <a className="big-logo" href="#/" aria-label="Sliding Doors, home">
-            <img src="/images/logo.svg" alt="Sliding Doors" />
-          </a>
+          <TrainSide fit="close" noseAt={0.47} bob={mode !== "signup"} setback={mode === "signup" ? 0.7 : 0} colors={role === "startup" ? OURS : INVESTOR_TRAIN} className="auth-rails" />
         </div>
       </div>
     </div>

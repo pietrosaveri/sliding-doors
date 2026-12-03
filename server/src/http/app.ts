@@ -114,6 +114,23 @@ export function createApp(deps: AppDeps) {
     return anonymousStartup(summary, canSeeStartupName(store, actor, startup.id));
   })));
 
+  app.put("/api/startups/:id/profile", async (c) => {
+    const id = c.req.param("id");
+    if (!actorFor(c)) throw new ActorError(401, "Sign in as the startup founder");
+    const body = StartupProfileInput.parse(await c.req.json());
+    const updated = store.atomic(() => {
+      const previous = requireStartup(store, id);
+      store.updateStartupProfile(id, body);
+      const startup = requireStartup(store, id);
+      const traction = store.getTraction(id);
+      if (traction && (previous.sector !== startup.sector || previous.country !== startup.country)) {
+        matchmaker.evaluate(startup, traction);
+      }
+      return publicStartup(startup);
+    });
+    return c.json(updated);
+  });
+
   app.get("/api/startups/:id", (c) => {
     const startup = requireStartup(store, c.req.param("id"));
     const whyNow = store.getResearch<WhyNowVerdict[]>(startup.id, "why_now");
@@ -361,6 +378,13 @@ export function createApp(deps: AppDeps) {
 }
 
 // ---------- inputs ----------
+
+const StartupProfileInput = z.strictObject({
+  name: z.string().trim().min(1),
+  oneLiner: z.string().trim().min(1),
+  sector: z.string().trim().min(1),
+  country: z.string().trim().min(2),
+});
 
 const StartupInput = z.object({
   name: z.string().min(1),

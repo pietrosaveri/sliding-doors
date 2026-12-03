@@ -55,6 +55,16 @@ describe("demo actors and privacy (B02)", () => {
 
   afterEach(() => db.close());
 
+  it("saves founder profile edits and keeps the alias and verified traction intact", async () => {
+    const path = `/startups/${startup.id}`;
+    const profile = { name: "New name", oneLiner: "A new description", sector: "SaaS", country: "SE" };
+    const before = await (await request(path, founder())).json();
+    expect((await request(path + "/profile", viewer(), "PUT", profile)).status).toBe(403);
+    expect((await request(path + "/profile", founder(), "PUT", { ...profile, name: "  " })).status).toBe(400);
+    expect((await request(path + "/profile", founder(), "PUT", profile)).status).toBe(200);
+    expect(await (await request(path, founder())).json()).toMatchObject({ ...profile, codename: before.codename, traction: before.traction });
+  });
+
   it("requires a known, well-formed actor and never falls back for invalid headers", async () => {
     expect((await request("/startups")).status).toBe(401);
     for (const actor of ["", "admin:123", "investor:missing", `founder:${investor.id}`, `${viewer()},${founder()}`]) {

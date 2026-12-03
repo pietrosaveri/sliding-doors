@@ -95,6 +95,11 @@ export class Store {
     return startup;
   }
 
+  updateStartupProfile(id: string, profile: Pick<Startup, "name" | "oneLiner" | "sector" | "country">): void {
+    this.db.prepare("UPDATE startups SET name = ?, one_liner = ?, sector = ?, country = ? WHERE id = ?")
+      .run(profile.name, profile.oneLiner, profile.sector, profile.country, id);
+  }
+
   setWebhook(startupId: string, webhookId: string, secret: string | null): void {
     this.db.prepare("UPDATE startups SET webhook_id = ?, webhook_secret = ? WHERE id = ?").run(webhookId, secret, startupId);
   }

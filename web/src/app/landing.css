@@ -5,16 +5,20 @@
  */
 .landing {
   --h: min(390px, 34vw, 44vh);
+  --ride-inset: 38px;
   min-height: 100vh;
 }
 
-/* One long pill: every section, then log in / sign up. */
+/* Keep the navigation close around its controls. */
 .pill-nav {
   position: fixed;
   z-index: 30;
   top: 16px;
-  left: 38px;
-  right: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 2 * var(--ride-inset));
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -79,7 +83,9 @@
 .ride-copy {
   position: absolute;
   left: 53vw;
-  right: 38px;
+  right: var(--ride-inset);
+  min-height: min(390px, 49vh);
+  align-content: space-between;
   /* Standing on the rails, right of the train. */
   bottom: calc(0.25 * var(--h) + 28px);
   display: grid;
@@ -88,9 +94,9 @@
   max-width: 640px;
   will-change: opacity, transform;
 }
-/* The investor's copy leaves room for the tail of the last car at the right edge. */
 .ride-copy-investor {
-  right: calc(0.44 * var(--h) + 56px);
+  left: var(--ride-inset);
+  right: 53vw;
 }
 .ride-copy h1 {
   margin: 0;
@@ -311,8 +317,7 @@
     --h: 200px;
   }
   .pill-nav {
-    left: 12px;
-    right: 12px;
+    max-width: calc(100% - 24px);
     overflow-x: auto;
   }
   .pill-nav nav button {
@@ -322,6 +327,7 @@
     bottom: 6vh;
   }
   .ride-copy {
+    min-height: auto;
     left: 16px;
     right: 16px;
     bottom: calc(100% + 24px);

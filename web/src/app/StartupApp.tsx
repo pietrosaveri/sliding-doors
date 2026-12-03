@@ -1,3 +1,4 @@
+import { StartupProfile } from "./StartupProfile";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadStory, type StoryData } from "../story/data";
 import { buildNetwork } from "../story/layout";
@@ -140,12 +141,14 @@ function TopBar({ session, active }: { session: Session; active: Tab }) {
 }
 
 export function Profile({ session }: { session: Session }) {
+  if (session.role === "startup") return <StartupProfile session={session}><ProfileActions founder /></StartupProfile>;
+  return <InvestorProfile session={session} />;
+}
+
+function InvestorProfile({ session }: { session: Session }) {
   const [open, setOpen] = useState(false);
-  const signOut = useSession((s) => s.signOut);
-  const through = useDoors((s) => s.through);
   const ref = useRef<HTMLDivElement>(null);
-  const founder = session.role === "startup";
-  const { data } = useProfile(session);
+  const { data } = useInvestorProfile(session);
   useEffect(() => {
     const away = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
     document.addEventListener("mousedown", away);
@@ -159,16 +162,16 @@ export function Profile({ session }: { session: Session }) {
     .toUpperCase();
   return (
     <div className="profile" ref={ref}>
-      <button className={`avatar ${founder ? "" : "avatar-investor"}`} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label="Profile">
+      <button className="avatar avatar-investor" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label="Profile">
         {initials}
       </button>
       {open && (
         <div className="profile-menu">
           <div className="profile-head">
-            <span className={`avatar big ${founder ? "" : "avatar-investor"}`}>{initials}</span>
+            <span className="avatar big avatar-investor">{initials}</span>
             <div>
               <b>{session.name}</b>
-              <span>{data?.line ?? (founder ? "Startup" : "Investor")}</span>
+              <span>{data?.line ?? "Investor"}</span>
             </div>
           </div>
           {data?.quote && <p className="profile-line">“{data.quote}”</p>}
@@ -182,62 +185,55 @@ export function Profile({ session }: { session: Session }) {
               ))}
             </dl>
           )}
-          <div className="profile-demo">
-            <span className="muted">Demo tools</span>
-            <button className="chip" onClick={() => void call("/demo/reset", { body: {} }).then(() => useLive.setState((s) => ({ version: s.version + 1 })))}>
-              Reset deals and tickets
-            </button>
-            {founder && (
-              <button className="chip" onClick={() => void call("/demo/expire-tickets", { body: {} }).then(() => useLive.setState((s) => ({ version: s.version + 1 })))}>
-                Return unanswered tickets now
-              </button>
-            )}
-          </div>
-          <button
-            className="btn btn-soft btn-sm"
-            onClick={() =>
-              through(
-                "Next stop: home",
-                () => {
-                  signOut();
-                  go("#/");
-                },
-                founder ? "startup" : "investor",
-              )
-            }
-          >
-            Log out
-          </button>
+          <ProfileActions founder={false} />
         </div>
       )}
     </div>
   );
 }
 
-function useProfile(session: Session) {
+function ProfileActions({ founder }: { founder: boolean }) {
+  const signOut = useSession((s) => s.signOut);
+  const through = useDoors((s) => s.through);
+  return <>
+    <div className="profile-demo">
+      <span className="muted">Demo tools</span>
+      <button className="chip" onClick={() => void call("/demo/reset", { body: {} }).then(() => useLive.setState((s) => ({ version: s.version + 1 })))}>
+        Reset deals and tickets
+      </button>
+      {founder && (
+        <button className="chip" onClick={() => void call("/demo/expire-tickets", { body: {} }).then(() => useLive.setState((s) => ({ version: s.version + 1 })))}>
+          Return unanswered tickets now
+        </button>
+      )}
+    </div>
+    <button
+      className="btn btn-soft btn-sm"
+      onClick={() =>
+        through(
+          "Next stop: home",
+          () => {
+            signOut();
+            go("#/");
+          },
+          founder ? "startup" : "investor",
+        )
+      }
+    >
+      Log out
+    </button>
+  </>;
+}
+
+function useInvestorProfile(session: Session) {
   const [data, setData] = useState<{ line: string; quote?: string; facts: [string, string][] } | null>(null);
   useEffect(() => {
-    if (session.role === "startup") {
-      call<{ sector: string; country: string; oneLiner: string | null; codename: string; traction: { mrr: number } | null }>(`/startups/${session.id}`)
-        .then((s) =>
-          setData({
-            line: `${s.sector} · ${s.country}`,
-            quote: s.oneLiner ?? undefined,
-            facts: [
-              ["Public name for investors", s.codename],
-              ["Verified revenue", s.traction ? `${eur(s.traction.mrr)} MRR on CREEM` : "No sales yet"],
-            ],
-          }),
-        )
-        .catch(() => setData(null));
-    } else {
-      call<{ thesis: { sectors?: string[]; countries?: string[] } }[] & { id: string }[]>("/investors")
+    call<{ id: string; thesis: { sectors?: string[]; countries?: string[] } }[]>("/investors")
         .then((list) => {
-          const me = (list as unknown as { id: string; thesis: { sectors?: string[]; countries?: string[] } }[]).find((i) => i.id === session.id);
+          const me = list.find((i) => i.id === session.id);
           setData({ line: "Investor", facts: [["Thesis", [...(me?.thesis.sectors ?? []), ...(me?.thesis.countries ?? [])].join(", ") || "Any startup"]] });
         })
         .catch(() => setData(null));
-    }
   }, [session]);
   return { data };
 }

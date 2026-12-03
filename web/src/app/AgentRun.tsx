@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AssetIcon } from "./AssetIcon";
 import { call } from "./session";
 import { LOCO_ONLY, TrainSide } from "./TrainSide";
 import "./agents.css";
@@ -17,7 +18,13 @@ interface Job {
   error: string | null;
 }
 
-export const STEPS: Record<string, { agent: string; title: string; tool: string }> = {
+const agentAssets = {
+  Scout: { model: "props", name: "milestone_flag", from: [0, 0.5, 7] },
+  Curves: { model: "tracks", name: "track_curve_left", from: [1, 8, 3] },
+  Market: { model: "props", name: "coin", from: [0, 0, 7] },
+} satisfies Record<string, React.ComponentProps<typeof AssetIcon>>;
+
+export const STEPS: Record<string, { agent: keyof typeof agentAssets; title: string; tool: string }> = {
   twins: { agent: "Scout", title: "Finding startups that tried your idea", tool: "Keenable search · Claude" },
   killers: { agent: "Scout", title: "Reading why they stopped", tool: "Keenable search · Claude" },
   why_now: { agent: "Scout", title: "Checking if those causes are still around", tool: "The web then vs now" },
@@ -105,7 +112,7 @@ export function AgentRun({ startupId, onDone }: { startupId: string; onDone: () 
       <div className="agents-card">
         <span className="badge">{cached ? "Your research is ready" : "First run · this takes a few minutes"}</span>
         <h1 className="display-lg">{finished ? "All aboard." : "Your agents are on it."}</h1>
-        <p className="body-lg">{finished ? "Your twins are on the tracks. Scroll to travel through their history." : "They search the web, and the web as it was years ago, for everyone who tried your idea."}</p>
+        <p className="body-lg">{finished ? "Follow the tracks to explore the startups that came before yours." : "Your agents are searching current and archived sources for startups that tried your idea."}</p>
 
         <div className="agents-track" ref={track} aria-label={`${Math.round(progress * 100)}% done`}>
           <div className="agents-rail" />
@@ -120,14 +127,16 @@ export function AgentRun({ startupId, onDone }: { startupId: string; onDone: () 
             const s = STEPS[r.name]!;
             return (
               <li key={r.name} className={`step step-${r.status}`}>
-                <span className="step-dot" />
-                <div>
-                  <b>{s.title}</b>
-                  <span>
-                    {s.agent} · {s.tool}
-                    {r.detail && r.status !== "queued" ? ` · ${r.detail}` : ""}
-                  </span>
+                <AssetIcon {...agentAssets[s.agent]} className="step-asset" />
+                <b className="step-agent">{s.agent} Agent</b>
+                <div className="step-copy">
+                  <span>{s.title}</span>
+                  {r.detail && r.detail !== "Ready" && r.status !== "queued" && <small>{r.detail}</small>}
                 </div>
+                <span className="step-status" title={s.tool}>
+                  <i className="step-dot" aria-hidden="true" />
+                  {r.status === "done" || r.status === "skipped" ? "Ready" : r.status}
+                </span>
               </li>
             );
           })}

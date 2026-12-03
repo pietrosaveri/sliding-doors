@@ -102,9 +102,9 @@ export function Landing({ section }: { section?: string }) {
   };
 
   const role: Role = at === "investor" ? "investor" : "startup";
-  // The train rolls in the middle of the ride; the copy swaps as it passes.
+  // Each caption fades while the train is parked at its end of the track.
   const drive = () => smooth((progress.current - 0.12) / 0.76);
-  const show = (r: Role) => Math.max(0, Math.min(1, r === "startup" ? (0.42 - p) / 0.12 : (p - 0.58) / 0.12));
+  const show = (r: Role) => Math.max(0, Math.min(1, r === "startup" ? (0.12 - p) / 0.12 : (p - 0.88) / 0.12));
 
   return (
     <div className="sd landing">
@@ -128,13 +128,13 @@ export function Landing({ section }: { section?: string }) {
 
       <section className="ride" ref={ride}>
         <div className="ride-stage">
+          <a className="big-logo" href="#/" aria-label="Sliding Doors">
+            <img src="/images/logo.svg" alt="Sliding Doors" />
+          </a>
           <div className="ride-band">
-            <TrainSide fit="close" noseAt={0.47} drive={drive} className="ride-rails" />
-            <a className="big-logo" href="#/" aria-label="Sliding Doors">
-              <img src="/images/logo.svg" alt="Sliding Doors" />
-            </a>
+            <TrainSide fit="close" noseAt={0.47} tailAt={0.485} drive={drive} className="ride-rails" />
             {(["startup", "investor"] as const).map((r) => (
-              <div key={r} className={`ride-copy ride-copy-${r}`} style={{ opacity: show(r), transform: `translateY(${(1 - show(r)) * 16}px)`, pointerEvents: show(r) > 0.5 ? "auto" : "none" }} aria-hidden={show(r) < 0.5}>
+              <div key={r} className={`ride-copy ride-copy-${r}`} style={{ opacity: show(r), transform: `translateY(${(1 - show(r)) * 16}px)`, pointerEvents: show(r) > 0.5 ? "auto" : "none" }} inert={show(r) <= 0.5} aria-hidden={show(r) <= 0.5}>
                 <span className="eyebrow">{r === "startup" ? "For startups" : "For investors"}</span>
                 <h1>{COPY[r].title}</h1>
                 <p className="body-lg">{COPY[r].body}</p>
@@ -159,7 +159,7 @@ export function Landing({ section }: { section?: string }) {
           {(["startup", "investor"] as const).map((r) => (
             <div className={`route route-${r}`} key={r}>
               <div className="route-head">
-                <AssetIcon model={r === "startup" ? "stations" : "props"} name={r === "startup" ? "station_home" : "milestone_flag"} className="route-icon" />
+                <AssetIcon model={r === "startup" ? "stations" : "props"} name={r === "startup" ? "station_home" : "milestone_flag"} className="route-icon" from={r === "startup" ? [-7, 1.4, 0] : [0, 0.5, 7]} />
                 <h3>{r === "startup" ? "If you're building" : "If you're investing"}</h3>
               </div>
               <ol>
@@ -200,7 +200,7 @@ export function Landing({ section }: { section?: string }) {
       <section className="fares" id="plans">
         <div className="fares-head">
           <h2 className="display-lg">Pricing</h2>
-          <AssetIcon model="tickets" name="ticket" className="fares-icon" from={[0, 7, 2.5]} spin={0.4} />
+          <AssetIcon model="tickets" name="ticket" className="fares-icon" from={[0, 7, 0.01]} />
         </div>
         <div className="fare-board">
           {(["startup", "investor"] as const).map((side) => (
@@ -220,7 +220,7 @@ export function Landing({ section }: { section?: string }) {
         <p className="fares-note">A ticket buys an answer within 7 days, not a yes. Payments by CREEM.</p>
       </section>
 
-      <footer className="footer">Data from Keenable · Payments by CREEM · Reasoning by Claude</footer>
+      <footer className="footer">Keenable provides the data, Claude helps interpret it, and CREEM handles payments.</footer>
     </div>
   );
 }
