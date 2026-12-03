@@ -21,9 +21,10 @@ import { verifyCreemSignature } from "../clients/creem.js";
 import { fundDealsQuery, type KeenableSelect } from "../clients/keenable-select.js";
 import type { AppEvent, Startup, Store } from "../store.js";
 import { JobRunner } from "../jobs.js";
-import { HttpError, requireResearch, requireSelect, requireStartup } from "./helpers.js";
+import { HttpError, requireSelect, requireStartup } from "./helpers.js";
 import { registerResearchRoutes } from "./routes/research.js";
 import { claudeConductorFromEnv, registerVoiceRoutes } from "./routes/voice.js";
+import { register as registerMarketRoutes } from "./routes/market.js";
 import { ActorError, actorFor, actorMiddleware, anonymousStartup, canSeeStartup, eventFor, eventsFor } from "./auth.js";
 
 export interface AppDeps {
@@ -149,23 +150,7 @@ export function createApp(deps: AppDeps) {
 
   // ---------- killer watch (Keenable Monitors) ----------
 
-  app.post("/api/startups/:id/watch", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    const verdicts = requireResearch<WhyNowVerdict[]>(store, startup.id, "why_now");
-    const watched = await requireWatch(deps.killerWatch).watch(startup.id, verdicts);
-    return c.json(watched.map(({ secret: _secret, ...w }) => w));
-  });
-
-  /** Stops watching: deletes the startup's monitors on Keenable. */
-  app.delete("/api/startups/:id/watch", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    return c.json({ deleted: await requireWatch(deps.killerWatch).unwatch(startup.id) });
-  });
-
-  app.post("/api/startups/:id/watch/trigger", async (c) => {
-    const startup = requireStartup(store, c.req.param("id"));
-    return c.json({ triggered: await requireWatch(deps.killerWatch).triggerAll(startup.id) });
-  });
+  registerMarketRoutes(app, deps);
 
   app.post("/api/webhooks/keenable/:startupId", async (c) => {
     const startup = requireStartup(store, c.req.param("startupId"));

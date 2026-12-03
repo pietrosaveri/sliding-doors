@@ -1,124 +1,161 @@
+import { createHash } from "node:crypto";
 import { Keenable, verifyWebhook, type MonitorResult } from "keenable";
 import type { WhyNowVerdict } from "./scout.js";
 import type { Store } from "../store.js";
+import { sourceUrl } from "./market.js";
 
-/**
- * Killer watch: one Keenable search monitor per cause that killed a twin.
- * When new pages about that cause appear, the founder (and any investor who
- * funded them) gets an alert.
- *
- * Deployed (public URL): Keenable calls our signed webhook. Locally: we pull
- * each monitor's accepted results, like CREEM's pull-mode webhooks.
- *
- * A search monitor only reports pages published after it was created, so
- * create monitors well before the demo (or `trigger` and wait for news).
- */
 export interface WatchedKiller {
-  monitorId: string;
-  twin: string;
-  category: string;
-  query: string;
-  secret: string | null;
-  /** Newest result already turned into an alert (pull mode). */
+  monitorId: string; twin: string; category: string; query: string; secret: string | null;
   lastResultId?: string | null;
+  lastTriggeredAt?: number | null;
+}
+export interface KillerIndicator { twin: string; category: string; indicator: string }
+export class MonitorLimitError extends Error {}
+export interface KillerSignal {
+  twin: string; category: string; at: number;
+  result: { url: string; title: string | null; summary: string | null; importance: number | null; publishedAt: string | null };
 }
 
+/** Durable local inventory; a result is an observation, not proof a risk worsened. */
 export class KillerWatch {
   private readonly sdk: Pick<Keenable, "monitors">;
+  private readonly working = new Map<string, Promise<unknown>>();
+  private polling: Promise<number> | null = null;
 
-  constructor(
-    apiKey: string,
-    private readonly store: Store,
-    /** When set, Keenable pushes results to our webhook; otherwise call pollOnce(). */
-    private readonly publicUrl?: string,
-    sdk?: Pick<Keenable, "monitors">,
-  ) {
+  constructor(apiKey: string, private readonly store: Store, private readonly publicUrl?: string, sdk?: Pick<Keenable, "monitors">) {
     this.sdk = sdk ?? new Keenable({ apiKey, clientSource: "sliding-doors" });
   }
 
-  /** Creates (or, being idempotent, finds again) one monitor per verdict. */
-  async watch(startupId: string, verdicts: WhyNowVerdict[]): Promise<WatchedKiller[]> {
-    const before = new Map(this.watched(startupId).map((w) => [w.monitorId, w]));
-    const watched: WatchedKiller[] = [];
-    for (const v of verdicts) {
-      const monitor = await this.sdk.monitors.create({
-        name: `${v.twin}: ${v.category}`,
-        search: { query: v.indicator, maxResults: 10 },
-        schedule: { type: "interval", value: "1d" },
-        ...(this.publicUrl ? { webhook: { url: `${this.publicUrl}/api/webhooks/keenable/${startupId}` } } : {}),
-        outputSchema: {
-          type: "object",
-          properties: { headline: { type: "string" }, makesCauseWorse: { type: "boolean" } },
-          required: ["headline", "makesCauseWorse"],
-        },
-        metadata: { startupId, twin: v.twin, category: v.category },
-        idempotencyKey: `${startupId}:${v.twin}:${v.category}`,
-      });
-      watched.push({ monitorId: monitor.id, twin: v.twin, category: v.category, query: v.indicator, secret: monitor.webhook?.secret ?? before.get(monitor.id)?.secret ?? null, lastResultId: before.get(monitor.id)?.lastResultId ?? null });
-    }
-    this.store.saveResearch(startupId, "monitors", watched);
-    return watched;
-  }
-
-  /** Runs every monitor now (for the demo; normally they run daily). */
-  async triggerAll(startupId: string): Promise<number> {
-    const watched = this.watched(startupId);
-    await Promise.all(watched.map((w) => this.sdk.monitors.trigger(w.monitorId)));
-    return watched.length;
-  }
-
-  /** Deletes the startup's monitors on Keenable (and the results they found). */
-  async unwatch(startupId: string): Promise<number> {
-    const watched = this.watched(startupId);
-    await Promise.all(watched.map((w) => this.sdk.monitors.delete(w.monitorId)));
-    this.store.saveResearch(startupId, "monitors", []);
-    return watched.length;
-  }
-
-  /** Pull mode: turns results found since the last poll into alerts. Returns how many. */
-  async pollOnce(): Promise<number> {
-    let alerts = 0;
-    for (const startup of this.store.listStartups()) {
-      const watched = this.watched(startup.id);
-      if (watched.length === 0) continue;
-      for (const w of watched) {
-        const page = await this.sdk.monitors.results(w.monitorId, { limit: 20 });
-        const fresh: MonitorResult[] = [];
-        for (const r of page.data) {
-          if (r.id && r.id === w.lastResultId) break;
-          fresh.push(r);
+  /** Merge indicators; checkpoint each create so a later failure can resume. */
+  watch(startupId: string, verdicts: (KillerIndicator | WhyNowVerdict)[]): Promise<WatchedKiller[]> {
+    return this.exclusive(startupId, async () => {
+      if (new Set([...this.watched(startupId).map((w) => `${w.twin}:${w.category}`), ...verdicts.map((w) => `${w.twin}:${w.category}`)]).size > 12) throw new MonitorLimitError("At most 12 killer monitors per startup");
+      for (const v of verdicts) {
+        const watched = this.watched(startupId);
+        const prior = watched.find((w) => w.twin === v.twin && w.category === v.category);
+        if (prior?.query === v.indicator) continue;
+        if (prior) {
+          await this.sdk.monitors.update(prior.monitorId, { search: { query: v.indicator } });
+          prior.query = v.indicator;
+        } else {
+          const monitor = await this.sdk.monitors.create({
+            type: "search", name: `${v.twin}: ${v.category}`.slice(0, 200), search: { query: v.indicator, maxResults: 10 },
+            schedule: { type: "interval", value: "1d" },
+            ...(this.publicUrl ? { webhook: { url: `${this.publicUrl}/api/webhooks/keenable/${startupId}`, events: ["monitor.result.found" as const, "monitor.result.changed" as const] } } : {}),
+            metadata: { startupId, twin: v.twin, category: v.category },
+            idempotencyKey: `killer:${startupId}:${this.store.getResearch<number>(startupId, "killer_watch_generation") ?? 0}:${createHash("sha256").update(`${v.twin}:${v.category}`).digest("hex")}`,
+          });
+          watched.push({ monitorId: monitor.id, twin: v.twin, category: v.category, query: v.indicator, secret: monitor.webhook?.secret ?? null, lastResultId: null });
         }
-        for (const r of fresh.reverse()) {
-          this.store.emit("killer_signal", { twin: w.twin, category: w.category, type: "monitor.result.found", result: brief(r) }, { startupId: startup.id });
-          alerts++;
-        }
-        if (page.data[0]?.id) w.lastResultId = page.data[0].id;
+        this.store.saveResearch(startupId, "monitors", watched);
       }
-      this.store.saveResearch(startup.id, "monitors", watched);
+      return this.watched(startupId);
+    });
+  }
+
+  snapshot(startupId: string) {
+    return { monitors: this.watched(startupId).map(({ secret: _secret, ...m }) => m), signals: this.store.getResearch<KillerSignal[]>(startupId, "killer_signals") ?? [], error: this.store.getResearch<string>(startupId, "killer_watch_error") };
+  }
+
+  triggerAll(startupId: string): Promise<number> {
+    return this.exclusive(startupId, async () => {
+      let count = 0;
+      for (const w of this.watched(startupId)) {
+        if (Date.now() - (w.lastTriggeredAt ?? 0) < 60_000) continue;
+        await this.sdk.monitors.trigger(w.monitorId);
+        const current = this.watched(startupId);
+        const active = current.find((m) => m.monitorId === w.monitorId);
+        if (active) { active.lastTriggeredAt = Date.now(); this.store.saveResearch(startupId, "monitors", current); }
+        count++;
+      }
+      return count;
+    });
+  }
+
+  unwatch(startupId: string): Promise<number> {
+    return this.exclusive(startupId, async () => {
+      let deleted = 0;
+      for (const w of this.watched(startupId)) {
+        try { await this.sdk.monitors.delete(w.monitorId); }
+        catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+        this.store.saveResearch(startupId, "monitors", this.watched(startupId).filter((m) => m.monitorId !== w.monitorId));
+        this.store.saveResearch(startupId, "killer_watch_generation", (this.store.getResearch<number>(startupId, "killer_watch_generation") ?? 0) + 1);
+        deleted++;
+      }
+      return deleted;
+    });
+  }
+
+  pollOnce(): Promise<number> {
+    if (!this.polling) this.polling = this.poll().finally(() => { this.polling = null; });
+    return this.polling;
+  }
+  private async poll(): Promise<number> {
+    let alerts = 0;
+    const failed = new Set<string>();
+    for (const startup of this.store.listStartups()) for (const w of this.watched(startup.id)) {
+      try {
+        const results: MonitorResult[] = [];
+        let cursor: string | undefined;
+        const cursors = new Set<string>();
+        let stop = false;
+        do {
+          const page = await this.sdk.monitors.results(w.monitorId, { limit: 50, cursor });
+          for (const r of page.data) {
+            if (r.id && r.id === w.lastResultId) { stop = true; break; }
+            results.push(r);
+          }
+          cursor = !stop && page.hasMore ? page.nextCursor ?? undefined : undefined;
+          if (cursor && cursors.has(cursor)) throw new Error("Repeated monitor cursor");
+          if (cursor) cursors.add(cursor);
+        } while (cursor);
+        const newestId = results[0]?.id;
+        for (const r of results.reverse()) if (this.record(startup.id, w.monitorId, r, "monitor.result.found")) alerts++;
+        // Re-read inventory so a concurrent delete/update is never overwritten.
+        const current = this.watched(startup.id);
+        const active = current.find((m) => m.monitorId === w.monitorId);
+        if (active && newestId) { active.lastResultId = newestId; this.store.saveResearch(startup.id, "monitors", current); }
+      } catch {
+        failed.add(startup.id);
+      }
     }
+    for (const s of this.store.listStartups()) if (this.watched(s.id).length) this.store.saveResearch(s.id, "killer_watch_error", failed.has(s.id) ? "Unable to read one or more killer monitors; retry on the next poll" : null);
     return alerts;
   }
 
-  /** Push mode: verifies a Keenable webhook with the secret of the monitor it came from and records an alert. */
+  /** Verify first; lifecycle notifications never become false risk alerts. */
   async handleDelivery(startupId: string, rawBody: string, headers: Headers): Promise<boolean> {
     for (const w of this.watched(startupId).filter((x) => x.secret)) {
-      try {
-        const event = await verifyWebhook(rawBody, headers, w.secret!);
-        if (event.data.monitorId !== w.monitorId) continue;
-        this.store.emit("killer_signal", { twin: w.twin, category: w.category, type: event.type, result: event.data.result ?? null }, { startupId });
-        return true;
-      } catch {
-        // Signed with another monitor's secret; try the next one.
-      }
+      let event;
+      try { event = await verifyWebhook(rawBody, headers, w.secret!); } catch { continue; }
+      if (event.data.monitorId !== w.monitorId) continue;
+      if (["monitor.result.found", "monitor.result.changed"].includes(event.type) && event.data.result) this.record(startupId, w.monitorId, event.data.result, event.type);
+      return true;
     }
     return false;
   }
 
-  private watched(startupId: string): WatchedKiller[] {
-    return this.store.getResearch<WatchedKiller[]>(startupId, "monitors") ?? [];
+  private record(startupId: string, monitorId: string, result: MonitorResult, type: string): boolean {
+    const w = this.watched(startupId).find((m) => m.monitorId === monitorId);
+    const url = sourceUrl(result.url);
+    if (!w || !url) return false;
+    const fingerprint = createHash("sha256").update(JSON.stringify([monitorId, url, result.title ?? null, result.summary ?? null])).digest("hex");
+    const seen = new Set(this.store.getResearch<string[]>(startupId, "killer_signal_keys") ?? []);
+    if (seen.has(fingerprint)) return false;
+    const brief = { url: result.url, title: result.title ?? null, summary: result.summary ?? null, importance: result.importance ?? null, publishedAt: result.publishedAt ?? null };
+    const signal: KillerSignal = { twin: w.twin, category: w.category, at: Date.now(), result: brief };
+    seen.add(fingerprint);
+    this.store.saveResearch(startupId, "killer_signal_keys", [...seen]);
+    this.store.saveResearch(startupId, "killer_signals", [signal, ...(this.store.getResearch<KillerSignal[]>(startupId, "killer_signals") ?? [])].slice(0, 200));
+    this.store.emit("killer_signal", { twin: w.twin, category: w.category, type, result: brief }, { startupId });
+    return true;
   }
-}
 
-function brief(r: MonitorResult) {
-  return { url: r.url, title: r.title, summary: r.summary, importance: r.importance, publishedAt: r.publishedAt };
+  private watched(startupId: string): WatchedKiller[] { return this.store.getResearch<WatchedKiller[]>(startupId, "monitors") ?? []; }
+  private exclusive<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const next = (this.working.get(id) ?? Promise.resolve()).catch(() => undefined).then(fn);
+    this.working.set(id, next);
+    void next.finally(() => { if (this.working.get(id) === next) this.working.delete(id); }).catch(() => undefined);
+    return next;
+  }
 }

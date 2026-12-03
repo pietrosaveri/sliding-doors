@@ -244,3 +244,7 @@ Priority: **P0** = correctness/privacy fixes before a shared demo; **P1** = inte
 - [x] **B12 · Historical backtest** — F6. **Done when:** a reproducible past-date run restricts its inputs to information available at that date and shows later outcomes separately, with sources and explicit limitations.
   - **Done 3 Dec (Pietro):** `POST /api/backtests` (background job) and `GET /api/backtests`. Predictions use only pages published and captured before `asOf`; the outcome uses only pages after it, with quotes; every result lists its limitations. Live run: Quibi as of 2020-03-01 → high risk, died → correct.
 - [ ] **B13 · New-fund alerts** — F18. Killer monitors exist; a new-fund discovery/matching flow does not. **Done when:** relevant monitor results produce deduplicated, sourced fund alerts for matching startups and reach the interface.
+
+### Matteo · Market intelligence readiness (X3–X5)
+
+- [x] **X3 implementation:** `GET /startups/:id/watch`, manual or why-now indicators, checkpointed create/delete/update, pagination, persistent push/pull deduplication, poll error reporting and per-monitor trigger cooldown. An observation does not automatically turn a risk verdict red. **Pending operational step:** start the final case's monitors after the dataset decision.

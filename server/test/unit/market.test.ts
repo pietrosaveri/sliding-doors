@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Keenable, MonitorResult, MonitorRun } from "keenable";
 import { KillerWatch } from "../../src/agents/monitors.js";
+import { sectorMatches, sourceUrl } from "../../src/agents/market.js";
 import type { Twin } from "../../src/agents/scout.js";
 import { KeenableClient } from "../../src/clients/keenable.js";
 import type { KeenableSelect } from "../../src/clients/keenable-select.js";
@@ -63,6 +64,81 @@ describe("Matteo market intelligence", () => {
     api = rebuild();
   });
   afterEach(async () => { db.close(); });
+
+  it("starts manual killer indicators, caches reads, updates queries and strips secrets", async () => {
+    const path = `/startups/${startup.id}/watch`;
+    expect((await call(path, founder(), "POST", { indicators: [indicator()] })).status).toBe(200);
+    await call(path, founder(), "POST", { indicators: [indicator()] });
+    expect(sdk.monitors.create).toHaveBeenCalledTimes(1);
+    await call(path, founder(), "POST", { indicators: [{ ...indicator(), indicator: "updated indicator" }] });
+    expect(sdk.monitors.update).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(await (await call(path)).json())).not.toContain(secret);
+    expect((await call(path, viewer())).status).toBe(403);
+    expect((await call(path, viewer(), "POST", { indicators: [indicator()] })).status).toBe(403);
+    expect((await call(path, founder(), "POST", { indicators: [{ ...indicator(), indicator: "" }] })).status).toBe(400);
+    expect((await (await call(`${path}/trigger`, founder(), "POST")).json()).triggered).toBe(1);
+    expect((await (await call(`${path}/trigger`, founder(), "POST")).json()).triggered).toBe(0);
+  });
+
+  it("checkpoints partial monitor creation, serializes parallel creates and uses a fresh generation after deletion", async () => {
+    sdk.monitors.create.mockImplementationOnce(async () => ({ id: "mon_saved", webhook: { secret } })).mockRejectedValueOnce(new Error("temporary"));
+    await expect(watch.watch(startup.id, [indicator("A"), indicator("B")])).rejects.toThrow("temporary");
+    expect(watch.snapshot(startup.id).monitors).toHaveLength(1);
+    await Promise.all([watch.watch(startup.id, [indicator("A"), indicator("B")]), watch.watch(startup.id, [indicator("A"), indicator("B")])]);
+    expect(sdk.monitors.create).toHaveBeenCalledTimes(3);
+    const oldKey = (sdk.monitors.create.mock.calls[0]![0] as { idempotencyKey: string }).idempotencyKey;
+    await watch.unwatch(startup.id);
+    await watch.watch(startup.id, [indicator("A")]);
+    expect((sdk.monitors.create.mock.calls.at(-1)![0] as { idempotencyKey: string }).idempotencyKey).not.toBe(oldKey);
+  });
+
+  it("paginates killer results, persists deduplication through restart and records poll errors", async () => {
+    const [monitor] = await watch.watch(startup.id, [indicator()]);
+    sdk.results.set(monitor!.monitorId, Array.from({ length: 60 }, (_, i) => result(60 - i)));
+    expect(await watch.pollOnce()).toBe(60);
+    expect(watch.snapshot(startup.id).signals).toHaveLength(60);
+    const restarted = new KillerWatch("test", store, undefined, sdk.sdk);
+    expect(await restarted.pollOnce()).toBe(0);
+    sdk.monitors.results.mockRejectedValueOnce(new Error("temporary"));
+    expect(await restarted.pollOnce()).toBe(0);
+    expect(restarted.snapshot(startup.id).error).toBeTruthy();
+    await restarted.pollOnce();
+    expect(restarted.snapshot(startup.id).error).toBeNull();
+  });
+
+  it("retains successful triggers when a later monitor fails, and serializes the monitor limit", async () => {
+    await watch.watch(startup.id, [indicator("A"), indicator("B")]);
+    sdk.monitors.trigger.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("temporary"));
+    await expect(watch.triggerAll(startup.id)).rejects.toThrow("temporary");
+    expect(await watch.triggerAll(startup.id)).toBe(1);
+    expect(sdk.monitors.trigger).toHaveBeenCalledTimes(3);
+    await expect(watch.watch(startup.id, Array.from({ length: 13 }, (_, i) => indicator(`Ghost ${i}`)))).rejects.toThrow("At most 12");
+    expect(sdk.monitors.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("continues polling healthy monitors without clearing an earlier monitor's error", async () => {
+    const monitors = await watch.watch(startup.id, [indicator("A"), indicator("B")]);
+    sdk.monitors.results.mockRejectedValueOnce(new Error("temporary"));
+    sdk.results.set(monitors[1]!.monitorId, [result(2)]);
+    expect(await watch.pollOnce()).toBe(1);
+    expect(watch.snapshot(startup.id).error).toBeTruthy();
+  });
+
+  it("verifies webhooks and deduplicates replayed deliveries and polling of the same article", async () => {
+    const [monitor] = await watch.watch(startup.id, [indicator()]);
+    const r = result(1);
+    const event = { type: "monitor.result.found", data: { monitor_id: monitor!.monitorId, result: { url: r.url, title: r.title, summary: r.summary, importance: 4 } } };
+    const first = signed(event), retry = signed(event, "different_delivery");
+    expect(await watch.handleDelivery(startup.id, first.raw, new Headers())).toBe(false);
+    expect(await watch.handleDelivery(startup.id, first.raw, first.headers)).toBe(true);
+    expect(await watch.handleDelivery(startup.id, retry.raw, retry.headers)).toBe(true);
+    sdk.results.set(monitor!.monitorId, [r]);
+    expect(await watch.pollOnce()).toBe(0);
+    expect(watch.snapshot(startup.id).signals).toHaveLength(1);
+    const lifecycle = signed({ type: "monitor.created", data: { monitor_id: monitor!.monitorId } });
+    await watch.handleDelivery(startup.id, lifecycle.raw, lifecycle.headers);
+    expect(watch.snapshot(startup.id).signals).toHaveLength(1);
+  });
 
   it("preserves privacy after the teammate's research/launch route extraction", async () => {
     for (const suffix of ["curves", "compare"]) expect((await call(`/startups/${startup.id}/${suffix}`, viewer())).status).toBe(403);

@@ -234,15 +234,16 @@ Job `status`: `queued | running | done | failed`. Step `status`: `queued | runni
 
 ### Killer watch (Keenable Monitors)
 
-**[live] `POST /startups/:id/watch`** → `{ monitorId, twin, category, query, lastResultId }[]` (needs why-now)
+**[live] `POST /startups/:id/watch`** with no body or `{}` uses cached why-now indicators; alternatively send `{ "indicators": [{ "twin": "Ghost", "category": "competition", "indicator": "competitor pricing changes" }] }` to start before research is ready. `category` uses `KillerCategory`; at most 12 distinct `(twin, category)` monitors per startup. → `{ monitorId, twin, category, query, lastResultId, lastTriggeredAt? }[]`. Repeated indicators reuse the stored monitor (also after restart); a changed indicator updates that monitor. Successful creates are saved before the next one starts.
 **[live] `DELETE /startups/:id/watch`** → `{ deleted: number }`
-**[live] `POST /startups/:id/watch/trigger`** → `{ triggered: number }`. Forces a run now; results arrive as `killer_signal` events (can take minutes).
-**[planned] `GET /startups/:id/watch`** (Matteo) →
+**[live] `POST /startups/:id/watch/trigger`** → `{ triggered: number }`. Forces a run now; results arrive as `killer_signal` events (can take minutes). Each monitor is limited to one explicit trigger per minute; skipped monitors do not count as triggered. Partial failures retain successful trigger timestamps.
+**[live] `GET /startups/:id/watch`** → cache-only:
 ```json
 { "monitors": [ { "monitorId": "mon_1", "twin": "Pear Therapeutics", "category": "nobody_pays", "query": "digital therapeutics reimbursement Germany" } ],
   "signals": [ { "twin": "Pear Therapeutics", "category": "nobody_pays", "at": 1764756000000,
-                 "result": { "url": "https://...", "title": "...", "summary": "...", "importance": "high", "publishedAt": "2026-12-03" } } ] }
+                 "result": { "url": "https://...", "title": "...", "summary": "...", "importance": 4, "publishedAt": "2026-12-03" } } ], "error": null }
 ```
+Secrets are never returned. `signals` keeps the newest 200 observations; `error` is a generic poll-failure message or `null`. `importance` is `number | null` (1–5 when known). Reads work from existing cache even without a key. Polling paginates results, deduplicates push/pull deliveries durably and isolates failing monitors. A result is **news about the indicator**, not an automatic assertion that the cause got worse; do not change a verdict to red solely because an observation arrived.
 
 ### Investors and matchmaking
 
@@ -330,7 +331,7 @@ Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. 
 
 Founders only for now: `X-Actor: investor:…` → `403` until B02. No header is allowed (today's behaviour). `503` without Claude. The UI does speech-to-text and text-to-speech (browser Web Speech API); the server receives and returns text.
 
-**✅ `POST /voice/turn`** body `{ startupId, text /* 1–500 chars, what the founder said */, conversationId?, screen?: { year?: number } }` → **Server-Sent Events** on the response (read it with `fetch` + a stream reader; `EventSource` can't POST). ~4 s to the first `segment` today.
+**[live] `POST /voice/turn`** body `{ startupId, text /* 1–500 chars, what the founder said */, conversationId?, screen?: { year?: number } }` → **Server-Sent Events** on the response (read it with `fetch` + a stream reader; `EventSource` can't POST). ~4 s to the first `segment` today.
 
 | Event | Data | UI should |
 |---|---|---|
@@ -353,7 +354,7 @@ type SceneCommand =
 ```
 Every command names something that exists (twin names, signal indexes and investor ids are checked server-side). Ignore unknown `type`s.
 
-**✅ `POST /voice/narrate`** body `{ eventId: number }` → `{ say: string, scene: SceneCommand[] }`, or `204` when the event doesn't get a line, `404` for an unknown id. Instant (fixed lines, no Claude). Call it for live events from the stream (`sale`, `threshold_crossed`, `intro_requested`, `matched`, `intro_declined`, `deal_opened`, `split_payout`, `deal_repaid`, `killer_signal`, `store_launched`, `research_done`) and queue the line; never talk over the founder's question.
+**[live] `POST /voice/narrate`** body `{ eventId: number }` → `{ say: string, scene: SceneCommand[] }`, or `204` when the event doesn't get a line, `404` for an unknown id. Instant (fixed lines, no Claude). Call it for live events from the stream (`sale`, `threshold_crossed`, `intro_requested`, `matched`, `intro_declined`, `deal_opened`, `split_payout`, `deal_repaid`, `killer_signal`, `store_launched`, `research_done`) and queue the line; never talk over the founder's question.
 
 ---
 

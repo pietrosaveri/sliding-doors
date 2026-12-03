@@ -72,6 +72,7 @@ Owns: `src/http/auth.ts`, `src/clients/keenable-select.ts`, `src/agents/monitors
 **Matteo implementation status (3 Dec):**
 
 - **B02 backend implemented**, including compatibility with the pulled `e4367ca` research/launch refactor and privacy guards on research jobs, curves and comparisons. Missing actors still retain legacy access until the UI switches to `X-Actor` / SSE `?actor=`; then enable `REQUIRE_ACTOR=true` and complete the shared check before closing B02.
+- **X3 implemented:** cached monitor/signal reads, manual indicators before research, idempotent and resumable lifecycle, paginated/deduplicated observations, generic poll errors and trigger cooldown. Creating monitors for the final case is still pending its selection.
 
 ---
 
@@ -102,7 +103,7 @@ Owns: `src/agents/watcher.ts`, `dealmaker.ts`, `matchmaker.ts`, `agent-desk.ts`,
 | File | Owner |
 |---|---|
 | `scout.ts`, `launcher.ts`, `llm.ts`, `research.ts` (pipeline), `clients/keenable.ts`, `curves.ts`, `backtest.ts`, `jobs.ts`, `routes/research.ts`, `scripts/prepare.ts`, `scripts/seed-demo.ts`, `conductor.ts`, `narration.ts`, `routes/voice.ts` | Pietro |
-| `http/auth.ts`, redaction in existing `app.ts` routes, `keenable-select.ts`, `monitors.ts`, `funds.ts`, `routes/market.ts` | Matteo |
+| `http/auth.ts`, redaction in existing `app.ts` routes, `keenable-select.ts`, `monitors.ts`, `market.ts`, `funds.ts`, `routes/market.ts` | Matteo |
 | `watcher.ts`, `dealmaker.ts`, `matchmaker.ts`, `agent-desk.ts`, `clients/creem*.ts`, `domain/deal.ts`, `ticket.ts`, `traction.ts`, `platform.ts`, `index.ts`, `db.ts`, `store.ts`, `test-purchase.ts`, `buy-credits.ts`, `routes/demo.ts` | Sebastiano |
 | `domain/evidence.ts`, `domain/thesis.ts` | Ask in chat before changing |
 | `http/app.ts` | Matteo for B02; everyone else: one registration line per route file. Research and launch routes now live in `routes/research.ts` |
