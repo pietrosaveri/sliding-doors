@@ -37,7 +37,7 @@ export const STEPS: Record<string, { agent: keyof typeof agentAssets; title: str
 const ORDER = Object.keys(STEPS);
 /** Where each step's result lives in GET /startups/:id `research`. Market (SELECT) is optional: without a key it never fills. */
 const STORED: Record<string, string | null> = { twins: "twins", killers: "killers", why_now: "whyNow", history: "history", curves: "curves", twin_investors: null };
-const REPLAY_MS = 750;
+const REPLAY_MS = 250;
 /** A run that finishes this fast had everything cached. */
 const QUICK_MS = 3500;
 

@@ -76,8 +76,8 @@ export class ResearchPipeline {
           );
           break;
         case "history":
-          // Not skipped as a whole: it resumes twin by twin.
-          await ctx.step(name, () => this.history(startup, { force }), (r) => describeWithFailures(`${r.read} twins read, ${r.cached} already stored`, r.failed));
+          // Stored history is reused as is (no website lookups, no retries); `force` reads it again twin by twin.
+          await ctx.step(name, async () => (cachedUnlessForced("history"), this.history(startup, { force })),(r) => describeWithFailures(`${r.read} twins read, ${r.cached} already stored`, r.failed));
           break;
         case "verified_revenue":
           await ctx.step(
