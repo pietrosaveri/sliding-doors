@@ -1,6 +1,6 @@
 import { ConflictError, NotFoundError } from "../domain/errors.js";
 import type { CreemGateway } from "../clients/creem-gateway.js";
-import { payoutFor, repaymentState, splitRecipients, type DealTerms, type Participation, type Payment } from "../domain/deal.js";
+import { fundedAmount, payoutFor, repaymentState, splitRecipients, unlockTranches, type DealTerms, type Participation, type Payment, type Tranche } from "../domain/deal.js";
 import { stampTicket } from "../domain/ticket.js";
 import type { DealRecord, Startup, Store } from "../store.js";
 import { codename } from "./matchmaker.js";
@@ -25,15 +25,26 @@ export class Dealmaker {
     private readonly creem: CreemGateway,
   ) {}
 
-  async open(startup: Startup, terms: DealTerms, participants: Participation[], platform?: { storeId: string; sharePct: number }): Promise<DealRecord> {
+  async open(startup: Startup, offered: DealTerms, participants: Participation[], platform?: { storeId: string; sharePct: number }): Promise<DealRecord> {
     if (this.store.listDeals(startup.id, "active").length > 0) throw new ConflictError("This startup already has an active deal");
+    // A milestone cheque commits the sum of its tranches. Tranches unlock only from
+    // the traction CREEM verified, never because the terms say so.
+    let terms: DealTerms = offered.tranches
+      ? { ...offered, amount: offered.tranches.reduce((s, t) => s + t.amount, 0), tranches: offered.tranches.map((t) => ({ ...t, unlockedAt: null })) }
+      : offered;
     const recipients = splitRecipients(terms, participants, platform);
-    const split = await this.creem.createSplit(startup.creemApiKey, startup.creemStoreId, recipients, `Revenue share: ${terms.sharePct}% until ${terms.capMultiple}× repaid`);
+    // Milestones already reached unlock their tranche right away.
+    const traction = this.store.getTraction(startup.id);
+    const opening = terms.tranches && traction ? unlockTranches(terms, traction) : { terms, unlocked: [] as Tranche[] };
+    terms = opening.terms;
+    // The split pays investors on every sale, so it starts only once there is money to repay:
+    // a milestone cheque with nothing unlocked opens without one (see startSplits).
+    const split = fundedAmount(terms) > 0 ? await this.creem.createSplit(startup.creemApiKey, startup.creemStoreId, recipients, splitDescription(terms)) : null;
     const investorByStore = new Map(participants.map((p) => [p.investor.storeId, p.investor.id]));
     const deal = this.store.addDeal({
       startupId: startup.id,
       terms,
-      splitId: split.id,
+      splitId: split?.id ?? null,
       status: "active",
       recipients: recipients.map((r) => ({ storeId: r.storeId, investorId: investorByStore.get(r.storeId) ?? null, sharePct: r.amount, received: 0 })),
     });
@@ -44,8 +55,28 @@ export class Dealmaker {
         this.store.saveTicket(stampTicket(ticket, "invest", Date.now(), { amount: Math.round(terms.amount * p.weight), id: deal.id }));
       }
     }
-    this.store.emit("deal_opened", { dealId: deal.id, terms, splitId: split.id, recipients: deal.recipients }, { startupId: startup.id });
+    this.store.emit("deal_opened", { dealId: deal.id, terms, splitId: deal.splitId, recipients: deal.recipients }, { startupId: startup.id });
+    for (const t of opening.unlocked) this.announceUnlock(startup, deal.id, terms, t);
     return deal;
+  }
+
+  /**
+   * Creates the CREEM split of every active milestone cheque that has money unlocked
+   * but no split yet (its first tranche just unlocked). It pays from that moment on;
+   * earlier sales never count. A failed CREEM call is retried on the next traction refresh.
+   */
+  async startSplits(startup: Startup): Promise<number> {
+    let started = 0;
+    for (const deal of this.store.listDeals(startup.id, "active")) {
+      if (deal.splitId || fundedAmount(deal.terms) === 0) continue;
+      const split = await this.creem.createSplit(startup.creemApiKey, startup.creemStoreId, deal.recipients.map((r) => ({ storeId: r.storeId, amount: r.sharePct })), splitDescription(deal.terms));
+      this.store.atomic(() => {
+        this.store.setDealSplit(deal.id, split.id);
+        this.store.emit("split_started", { dealId: deal.id, splitId: split.id, funded: fundedAmount(deal.terms), committed: deal.terms.amount }, { startupId: startup.id });
+      });
+      started++;
+    }
+    return started;
   }
 
   /**
@@ -55,7 +86,8 @@ export class Dealmaker {
    */
   async recordPayment(startup: Startup, payment: Payment & { transactionId: string; recordedAt: number }): Promise<void> {
     for (const deal of this.store.listDeals(startup.id, "active")) {
-      if (deal.createdAt > payment.recordedAt) continue;
+      // Only sales made while the split was paying go through it.
+      if (!deal.splitId || deal.splitStartedAt === null || deal.splitStartedAt > payment.recordedAt) continue;
       this.store.onceAtomic(`tx:${payment.transactionId}`, `payout:${deal.id}`, () => {
         const payouts = deal.recipients.map((r) => ({ ...r, payout: payoutFor(payment, r.sharePct) }));
         for (const p of payouts) this.store.addReceived(deal.id, p.storeId, p.payout);
@@ -109,6 +141,26 @@ export class Dealmaker {
     const own = deal.recipients.find((r) => r.investorId === investorId)?.sharePct ?? 0;
     const investorShare = deal.recipients.filter((r) => r.investorId).reduce((s, r) => s + r.sharePct, 0);
     return investorShare > 0 ? Math.round((deal.terms.amount * own) / investorShare) : 0;
+  }
+
+  /**
+   * Unlocks the tranches of active milestone cheques whose milestone the verified
+   * traction reached, and announces each one (`tranche_unlocked`).
+   */
+  unlockTranches(startup: Startup, traction: { mrr: number; customers: number }, now = Date.now()): Tranche[] {
+    const all: Tranche[] = [];
+    for (const deal of this.store.listDeals(startup.id).filter((d) => d.status === "active" && d.terms.tranches)) {
+      const { terms, unlocked } = unlockTranches(deal.terms, traction, now);
+      if (unlocked.length === 0) continue;
+      this.store.setDealTerms(deal.id, terms);
+      for (const t of unlocked) this.announceUnlock(startup, deal.id, terms, t);
+      all.push(...unlocked);
+    }
+    return all;
+  }
+
+  private announceUnlock(startup: Startup, dealId: string, terms: DealTerms, t: Tranche): void {
+    this.store.emit("tranche_unlocked", { dealId, milestone: t.milestone, amount: t.amount, funded: fundedAmount(terms), committed: terms.amount }, { startupId: startup.id });
   }
 
   /** The startup could delete the split itself; flag deals whose split disappeared. */
@@ -213,4 +265,8 @@ export class Dealmaker {
       })),
     };
   }
+}
+
+function splitDescription(terms: DealTerms): string {
+  return `Revenue share: ${terms.sharePct}% until ${terms.capMultiple}× repaid`;
 }

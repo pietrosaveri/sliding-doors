@@ -25,12 +25,61 @@ export interface Investor {
 }
 
 export interface DealTerms {
-  /** Amount invested in minor units. */
+  /** Amount invested in minor units (with tranches: the total committed). */
   amount: number;
   /** Share of every sale, in percent, spread across the investors. */
   sharePct: number;
-  /** Repayment cap as a multiple of the amount (e.g. 1.2). */
+  /** Repayment cap as a multiple of the amount (e.g. 1.2); with tranches, of the amount unlocked so far. */
   capMultiple: number;
+  /** A milestone cheque: the money comes in tranches, each unlocked when the startup reaches its milestone. */
+  tranches?: Tranche[];
+}
+
+/** A milestone the startup's verified traction can reach: paying customers, or MRR in minor units. */
+export interface Milestone {
+  kind: "customers" | "mrr";
+  value: number;
+  label: string;
+}
+
+export interface Tranche {
+  milestone: Milestone;
+  /** Minor units. */
+  amount: number;
+  /** When the milestone was reached (ms), null while locked. */
+  unlockedAt: number | null;
+}
+
+/** Below this MRR (minor units) an offer is a milestone cheque, not an amount sized on revenue. */
+export const EARLY_STAGE_MRR = 200_000;
+
+/** The milestone cheque offered to an early-stage startup: amounts in EUR cents. */
+export const EARLY_STAGE_TRANCHES: { milestone: Milestone; amount: number }[] = [
+  { milestone: { kind: "customers", value: 3, label: "3 paying customers" }, amount: 500_000 },
+  { milestone: { kind: "mrr", value: 100_000, label: "€1,000 MRR" }, amount: 1_500_000 },
+  { milestone: { kind: "mrr", value: 500_000, label: "€5,000 MRR" }, amount: 3_000_000 },
+];
+
+export function milestoneReached(m: Milestone, traction: { mrr: number; customers: number }): boolean {
+  return m.kind === "customers" ? traction.customers >= m.value : traction.mrr >= m.value;
+}
+
+/** Unlocks every tranche whose milestone the traction reached; returns the new terms and the tranches just unlocked. */
+export function unlockTranches(terms: DealTerms, traction: { mrr: number; customers: number }, now = Date.now()): { terms: DealTerms; unlocked: Tranche[] } {
+  if (!terms.tranches) return { terms, unlocked: [] };
+  const unlocked: Tranche[] = [];
+  const tranches = terms.tranches.map((t) => {
+    if (t.unlockedAt !== null || !milestoneReached(t.milestone, traction)) return t;
+    const open = { ...t, unlockedAt: now };
+    unlocked.push(open);
+    return open;
+  });
+  return { terms: { ...terms, tranches }, unlocked };
+}
+
+/** The money the repayment cap is counted on: everything for a plain deal, the unlocked tranches for a milestone cheque. */
+export function fundedAmount(terms: DealTerms): number {
+  return terms.tranches ? terms.tranches.filter((t) => t.unlockedAt !== null).reduce((s, t) => s + t.amount, 0) : terms.amount;
 }
 
 export interface Participation {
@@ -116,15 +165,22 @@ export function survivorsOf(twins: readonly { status: string }[] | null): number
 
 /**
  * Offer sized from verified revenue and the twins' risk: a multiple of annualised
- * revenue, a higher share and cap when the risk is higher.
+ * revenue, a higher share and cap when the risk is higher. Below EARLY_STAGE_MRR
+ * the revenue is too small to size on, so the offer is a milestone cheque
+ * (EARLY_STAGE_TRANCHES), with the tranches already reached unlocked.
  */
-export function proposeTerms(mrr: number, risk: RiskLevel): DealTerms {
+export function proposeTerms(mrr: number, risk: RiskLevel, traction?: { mrr: number; customers: number }, now = Date.now()): DealTerms {
   const table: Record<RiskLevel, { arrMultiple: number; sharePct: number; capMultiple: number }> = {
     low: { arrMultiple: 0.5, sharePct: 6, capMultiple: 1.15 },
     medium: { arrMultiple: 0.35, sharePct: 8, capMultiple: 1.25 },
     high: { arrMultiple: 0.2, sharePct: 10, capMultiple: 1.4 },
   };
   const row = table[risk];
+  if (mrr < EARLY_STAGE_MRR) {
+    const tranches = EARLY_STAGE_TRANCHES.map((t) => ({ ...t, unlockedAt: null }));
+    const terms = { amount: tranches.reduce((s, t) => s + t.amount, 0), sharePct: row.sharePct, capMultiple: row.capMultiple, tranches };
+    return unlockTranches(terms, traction ?? { mrr, customers: 0 }, now).terms;
+  }
   return { amount: Math.round(mrr * 12 * row.arrMultiple), sharePct: row.sharePct, capMultiple: row.capMultiple };
 }
 
@@ -211,14 +267,16 @@ export interface RepaymentState {
 }
 
 export function repaymentState(terms: DealTerms, repaid: number): RepaymentState {
-  const cap = Math.round(terms.amount * terms.capMultiple);
+  const cap = Math.round(fundedAmount(terms) * terms.capMultiple);
   const clamped = Math.min(repaid, cap);
+  // A milestone cheque with nothing unlocked yet has nothing to repay: it isn't done.
+  const waiting = terms.tranches !== undefined && cap === 0;
   return {
     cap,
     repaid: clamped,
     remaining: cap - clamped,
-    progress: cap === 0 ? 1 : clamped / cap,
-    capReached: clamped >= cap,
+    progress: cap === 0 ? (waiting ? 0 : 1) : clamped / cap,
+    capReached: !waiting && clamped >= cap,
   };
 }
 

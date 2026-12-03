@@ -1,7 +1,8 @@
 /**
  * Fills a running server with a demo world on the real CREEM test API:
- * one startup with a store and products, three angels and two background
- * startups, real test-card purchases so the numbers are verified, and a credit
+ * one startup with a store and products, three angels who enter at milestones
+ * and two background startups, real test-card purchases (its first paying
+ * companies, at the price the Launcher proposed) so the numbers are verified, and a credit
  * pack for each angel so they can pay intro fares.
  *
  * This is TEST data (no research). For the real demo startup's research, use
@@ -48,7 +49,7 @@ async function startupNamed(s: { name: string; oneLiner: string; sector: string;
 const main = await startupNamed(brief);
 console.log(`startup ${main.id} ${main.codename}${main.created ? "" : " (existing)"}`);
 
-let tiers = (await call<{ research: { launched: { name: string; productId: string }[] | null } }>("GET", `/api/startups/${main.id}`)).research.launched ?? [];
+let tiers = (await call<{ research: { launched: { name: string; productId: string; price: number; billing: string }[] | null } }>("GET", `/api/startups/${main.id}`)).research.launched ?? [];
 if (tiers.length === 0) {
   // Without a launchPlan in the brief, Claude plans the prices from the research (run prep first).
   await call("POST", `/api/startups/${main.id}/launch/plan`, brief.launchPlan);
@@ -56,14 +57,14 @@ if (tiers.length === 0) {
 }
 console.log("products", tiers.map((t) => `${t.name} ${t.productId}`).join(", "));
 
-// Fictional investors (test data). Thresholds are MRR in cents, set for the
-// Studiolo demo (run `npm run year-one` first: about €20k MRR). The first two are
-// alerted before the demo; `npm run rehearse -- --arm-only` puts the third just
-// above the current MRR, so the demo sale crosses it live.
+// Fictional investors (test data). Studiolo is at its beginning, so they enter
+// at milestones of paying companies verified by CREEM, not at an MRR: the first
+// two are alerted by the seed's sales; `npm run rehearse -- --arm-only` puts the
+// third one customer above today's count, so the demo sale crosses it live.
 const angels = [
-  { name: "Navigli Angels", thesis: { sectors: ["AI"], countries: ["IT"], minMrr: 1_200_000 } },
-  { name: "Alpine AI Fund", thesis: { sectors: ["AI", "SaaS"], minMrr: 1_800_000, maxChurnPct: 20 } },
-  { name: "Brera Seed", thesis: { sectors: ["AI"], minMrr: 3_000_000 } },
+  { name: "Navigli Angels", thesis: { sectors: ["AI"], countries: ["IT"], minCustomers: 1 } },
+  { name: "Alpine AI Fund", thesis: { sectors: ["AI", "SaaS"], minCustomers: 2, maxChurnPct: 20 } },
+  { name: "Brera Seed", thesis: { sectors: ["AI"], minCustomers: 4 } },
 ];
 const investors = await call<{ id: string; name: string }[]>("GET", "/api/investors");
 for (const a of angels) {
@@ -84,13 +85,20 @@ for (const s of [
 // Sales already made (CREEM-verified customers) count toward the target.
 const made = (await call<{ traction: { customers: number } | null }>("GET", `/api/startups/${main.id}`)).traction?.customers ?? 0;
 for (let i = made; i < SALES; i++) {
-  const tier = tiers[i % tiers.length]!;
+  // The first companies buy the entry plan the Launcher priced, a subscription when there is one.
+  const tier = entryTier(tiers);
   const { checkoutUrl } = await call("POST", `/api/startups/${main.id}/checkout`, { productId: tier.productId });
   await withBrowserHint(() => testPurchase(checkoutUrl, { email: `buyer${i + 1}@example.com`, name: `Demo Buyer ${i + 1}` }));
   console.log(`sale ${i + 1}/${SALES}: ${tier.name}`);
 }
 if (made >= SALES) console.log(`${made} sales already made`);
 console.log(`Done. The server picks up new sales within a few seconds: ${API}/api/startups/${main.id}`);
+
+/** The cheapest recurring tier, else the cheapest. */
+function entryTier<T extends { price: number; billing?: string }>(all: T[]): T {
+  const byPrice = [...all].sort((a, b) => a.price - b.price);
+  return byPrice.find((t) => t.billing && t.billing !== "one_time") ?? byPrice[0]!;
+}
 
 /** Test purchases drive a real browser; say how to install it instead of a stack trace. */
 async function withBrowserHint<T>(fn: () => Promise<T>): Promise<T> {

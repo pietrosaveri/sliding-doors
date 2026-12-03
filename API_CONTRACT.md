@@ -40,7 +40,7 @@ Marks are plain text: no emojis in this file (or anywhere in the repo).
 - The investor sees the startup’s codename in lists and detail. Before a match, `oneLiner` and `creemStoreId` are `null`, and `name` is `null` until a match or invitation. The feed keeps its existing `AnonymousProfile` shape (`name` omitted when anonymous). A founder's invitation reveals the startup name immediately to its recipient in the startup list, detail, investor feed and `invite_sent` event. Only that recipient gets the name, including after decline or return.
 - Anonymous startup detail keeps traction but sets every research field to `null` (research text, pricing and checkout links can reveal identity). It returns only the calling investor's matches/tickets and no deals. After matching, research is visible, but matches, tickets and deal recipients remain limited to that investor; deals are returned only when they participate. A founder sees their own full detail; other startups remain anonymous to them.
 - All non-read actions under `/startups/:id/*` require that startup's founder (`403` otherwise), including invites, intro responses, checkout, launch, research, offer, deals/reset/verify, watch, and traction refresh. Startup wallet and ticket lists also require that founder. Private `/investors/:id/*` resources/actions require that investor; `GET /investors/:id/real-deals` is the public market-intelligence exception for either role.
-- Event history and SSE share one visibility policy. Investor-scoped events go only to that investor and, when startup-scoped, that startup's founder. Unmatched startup event payloads use an allowlist. The recipient of `invite_sent` sees the startup name. Other names, pricing/checkout text, URLs and unknown payload fields are withheld. Wallet and plan events are private to the wallet owner. Unknown anonymous event types have `{}` payloads. Matched investors see only their own entries in `deal_opened.recipients` / `split_payout.payouts`. Global `new_fund` events expose public fund information but filter `matchedStartupIds` to startups the actor may identify. Global backtest events expose only `jobId`, `step` and `status` (no error/detail text); other unknown global events are withheld. Identity visibility is rechecked at delivery, including on an already-open stream.
+- Event history and SSE share one visibility policy. Investor-scoped events go only to that investor and, when startup-scoped, that startup's founder. Unmatched startup event payloads use an allowlist. The recipient of `invite_sent` sees the startup name. Other names, pricing/checkout text, URLs and unknown payload fields are withheld. Wallet and plan events are private to the wallet owner. Unknown anonymous event types have `{}` payloads. Matched investors see only their own entries in `deal_opened.recipients` / `split_payout.payouts`. `tranche_unlocked` goes to the founder and the investors of that deal only. Global `new_fund` events expose public fund information but filter `matchedStartupIds` to startups the actor may identify. Global backtest events expose only `jobId`, `step` and `status` (no error/detail text); other unknown global events are withheld. Identity visibility is rechecked at delivery, including on an already-open stream.
 - **Compatibility:** without `REQUIRE_ACTOR=true`, requests with no actor retain the legacy full-access behaviour, as agreed for the UI transition. An explicit malformed or unknown actor always returns `401`; an actor never falls back to legacy access. **This mode does not enforce privacy against callers that omit the header.** After the UI sends actors, set `REQUIRE_ACTOR=true` in the server environment and restart; missing actor then returns `401`. `createApp({ requireActor: true })` provides the same strict mode for tests.
 - Health, `POST /startups` and `POST /investors` onboarding are actor-exempt (new IDs do not yet exist). Webhooks retain their signature checks; `/agent/*` retains bearer authentication. CORS preflight needs no actor. `?actor=` is accepted only on SSE; conflicting header/query identities or repeated actor query parameters return `400`.
 - Actor responses use `Cache-Control: no-store`; do not share cached founder responses with investor views. Both event endpoints accept a nonnegative safe-integer cursor; malformed cursors return `400`. Replay and live delivery apply the same policy and reconnect supports `Last-Event-ID`.
@@ -93,11 +93,17 @@ interface TwinSnapshot {
 
 interface Tier { name: string; price: number; billing: "monthly" | "yearly" | "one_time"; description: string; rationale: string; evidence: Evidence[] }
 interface LaunchedTier extends Tier { productId: string; checkoutUrl: string }
-interface LaunchPlan { positioning: string; tiers: Tier[] }
+interface GoToMarket {
+  firstCustomer: string;                                                // who to sell to first, one sentence
+  channels: { channel: string; why: string; evidence: Evidence[] }[];  // 1–3, each citing a twin or competitor
+  firstSteps: string[];                                                 // 2–5, in order
+  avoid: { twin: string; lesson: string }[];                            // the twins' mistakes, from why they died
+}
+interface LaunchPlan { positioning: string; goToMarket?: GoToMarket /* absent on older or hand-edited plans */; tiers: Tier[] }
 
 interface TwinInvestorRow { company: string; investor: string; rounds: string; first_seen: string; source: string; twin: string; twinStatus: Twin["status"] } // all strings from SELECT, "" when unknown
 
-interface Thesis { sectors?: string[]; countries?: string[]; minMrr?: number; minGrowthPct?: number; maxChurnPct?: number; minActiveSubscriptions?: number }
+interface Thesis { sectors?: string[]; countries?: string[]; minMrr?: number; minGrowthPct?: number; maxChurnPct?: number; minActiveSubscriptions?: number; minCustomers?: number /* paying customers verified by CREEM, one-time buyers included */ }
 interface ThesisCheck { matches: boolean; reasons: { rule: string; ok: boolean; detail: string }[] }
 type MatchStatus = "none" | "alerted" | "intro_requested" | "matched" | "declined";
 interface Match { investorId: string; startupId: string; matches: boolean; check: ThesisCheck; status: MatchStatus; investorName?: string }
@@ -114,7 +120,10 @@ interface Ticket {
 }
 // Legacy tickets keep their original history and read as investor_to_startup.
 // A historical return stamped by the startup records a refund under the old decline policy.
-interface DealTerms { amount: number; sharePct: number; capMultiple: number }  // amount in cents, sharePct a whole number 1–50, cap 1–3×
+interface DealTerms { amount: number; sharePct: number; capMultiple: number; tranches?: Tranche[] }  // amount in cents, sharePct a whole number 1–50, cap 1–3×
+interface Milestone { kind: "customers" | "mrr"; value: number /* customers, or MRR in cents */; label: string /* "3 paying customers", "€1,000 MRR" */ }
+interface Tranche { milestone: Milestone; amount: number /* cents */; unlockedAt: number | null /* Unix ms */ }
+// A milestone cheque: `tranches` set, `amount` = their sum (committed). Only unlocked tranches are funded.
 interface Repayment { cap: number; repaid: number; remaining: number; progress: number /* 0–1 */; capReached: boolean }
 interface Deal {
   id: string; startupId: string; terms: DealTerms; splitId: string | null;
@@ -122,7 +131,8 @@ interface Deal {
   recipients: { storeId: string; investorId: string | null /* null = platform cut */; sharePct: number; received: number; cap: number | null;
     capital: "pledged" | "confirmed" | null /* null for the platform cut */; capitalConfirmedAt: number | null }[];
   repayment: Repayment;
-  createdAt: number;  // live: when the deal (and its split) was opened; sales before it aren't paid out through it
+  createdAt: number;  // live: when the deal was opened
+  splitStartedAt: number | null;  // live: when its CREEM split began paying; sales before it aren't paid out through it. null while a milestone cheque waits for its first tranche (then splitId is null too)
   estimated: true; // [live] B09: `received` and `repayment` are computed by us from recorded sales; CREEM doesn't confirm payouts. Always show "estimated"
 }
 
@@ -250,6 +260,21 @@ interface TwinRevenueHistory {
 - `priceGapPct`: our lowest launched price vs theirs at that month, in percent (`+` = we charge more); currencies aren't converted.
 - `closestTwin`: the twin with the smallest price gap; `null` when no prices compare.
 
+**[live] `GET /startups/:id/projection`** → where we could go, read against the twins' verified revenue (TrustMRR). Pure computation, instant; works before our first sale (`ourMonth: null`, no `following`). Founder, or a matched investor.
+```json
+{ "ourMonth": 0, "ourMrr": 29700, "currency": "EUR",
+  "ours": [ { "month": 0, "revenue": 29700 } ],
+  "atOurAge": [ { "twin": "gptimage", "status": "alive", "month": 0, "revenue": 4100, "currency": "USD", "provider": "Creem", "source": "https://trustmrr.com/startup/gptimage" } ],
+  "following": { "twin": "gptimage", "ratio": 7.24 },
+  "scenarios": [ { "twin": "AI SuitUp", "status": "alive", "provider": "Stripe", "monthlyGrowthPct": 4.2, "basedOnMonths": 11,
+                   "mrrIn": [ { "months": 3, "mrr": 33600 }, { "months": 6, "mrr": 38000 }, { "months": 12, "mrr": 48500 } ],
+                   "source": "https://trustmrr.com/startup/ai-suitup", "trust": "estimated" } ],
+  "endings": [ { "twin": "GenPic", "status": "dead", "endMonth": 18 } ] }
+```
+- `atOurAge`: twins with a verified revenue month at our month of life. `following`: the one closest to our revenue now (`ratio` = ours ÷ theirs, currencies not converted), i.e. "you are on the line of X". `null` when none.
+- `scenarios`: our MRR carried 3, 6 and 12 months ahead at each twin's own compound monthly growth over its verified months (at least 3, the current partial month left out, clamped to −50%…+100% a month). Sorted fastest first. Always `estimated`: say "if you grow like X did".
+- `endings`: the month of life at which dead twins closed (estimated), as markers on the same timeline.
+
 **[live] `GET /backtests`** → `BacktestResult[]`. F6: cached replays of the method as of a past date.
 ```json
 [ { "id": "bt_1a2b3c4d", "asOf": "2021-01-01",
@@ -267,7 +292,7 @@ interface TwinRevenueHistory {
 
 ### Launch (Launcher)
 
-**[live] `POST /startups/:id/launch/plan`**, with no body: Claude proposes tiers. Or send your own `LaunchPlan` (1–3 tiers; `rationale`/`evidence` optional) to save an edited plan. → `LaunchPlan`
+**[live] `POST /startups/:id/launch/plan`**, with no body: Claude proposes how to sell (`goToMarket`) and what to charge (`tiers`) for a startup with a working product and no customers. It reads the twins, their past prices, their verified revenue (TrustMRR), why the dead ones died and whether that still holds, fresh Killer Watch news, current competitor pricing and how survivors found their first customers. Or send your own `LaunchPlan` (1–3 tiers; `rationale`/`evidence`/`goToMarket` optional) to save an edited plan. → `LaunchPlan`
 
 **[live] `POST /startups/:id/launch`** → `LaunchedTier[]`. Creates real CREEM products + checkouts for paid tiers · event `store_launched`
 
@@ -292,7 +317,9 @@ Secrets are never returned. `signals` keeps the newest 200 observations; `error`
 
 **[live] `PATCH /investors/:id/thesis`** body `Thesis` → `Investor & { matches: Match[] }`. That investor only. Re-checks every startup: an `alerted` match the new thesis no longer fits goes back to `none`; a startup that now fits raises `threshold_crossed`. Intros already requested, matched or declined stay as they are.
 
-Traction can include a **first-year baseline** set by `npm run year-one` (months before the startup's CREEM store existed). Live CREEM sales are added on top, so every sale still moves `mrr`, `customers` and `series`. The Seizury demo uses one: 300 customers from Dec 2025 to Nov 2026 at €1,000/year.
+Traction can include a **first-year baseline** set by `npm run year-one` (months before the startup's CREEM store existed). Live CREEM sales are added on top, so every sale still moves `mrr`, `customers` and `series`. The Studiolo demo uses none: it has just launched, and all its traction is real CREEM test sales.
+
+Early-stage investors enter at **milestones**: `minCustomers` (paying companies) or a small `minMrr`. The demo angels enter at 1, 2 and 4 paying companies; the last one is re-armed one company above today's count (`npm run rehearse -- --arm-only`), so the demo sale crosses it live.
 
 **[live] `GET /investors/:id/feed`** → the investor's deal flow (anonymous until matched or invited):
 ```ts
@@ -374,6 +401,7 @@ Killer and fund monitors share the existing minute poll locally; a one-line depl
 ### Deals (Dealmaker)
 
 **[live] `POST /startups/:id/offer`** body `{ risk?: "low"|"medium"|"high" }` → `{ risk, assessment: { level, score, signals, reasons: string[] }, terms: DealTerms, repayment: Repayment }`. Proposed terms from verified MRR; risk defaults to the research (below), `assessment` explains it. `409` without traction.
+[live] **Below €2,000 MRR the offer is a milestone cheque**: €50,000 committed in three tranches, €5,000 at 3 paying customers, €15,000 at €1,000 MRR, €30,000 at €5,000 MRR. Share and cap follow the risk as usual. Tranches unlock only from traction verified by CREEM: when the deal opens (milestones already reached) and on every later traction refresh, each with a `tranche_unlocked` event. `unlockedAt` values sent in the terms are ignored. The repayment cap counts only unlocked money (`fundedAmount × capMultiple`); with nothing unlocked the cap is 0 and the deal isn't repaid. **No split before the first tranche:** a cheque with nothing unlocked opens with `splitId: null` and pays no one; the CREEM split is created when the first tranche unlocks (event `split_started`), and only sales from then on are paid out. If CREEM fails to create it, the next traction refresh retries.
 [live] The default risk policy (`assessRisk` in `server/src/domain/deal.ts`), a balance of sourced signals:
 - Only **market causes** count (`nobody_pays`, `price`, `no_distribution_channel`, `market_not_ready`, `regulation`, `competition`, `technology`). A twin's own `team` or `ran_out_of_money` are lessons, shown but not scored (and not sent to why-now).
 - **Red** −1: a market cause still alive. **Green**: gone +1, weaker +0.5, each twin still operating +1 (at most 2). `unclear` verdicts add nothing.
@@ -439,7 +467,7 @@ type SceneCommand =
 ```
 Every command names something that exists (twin names, signal indexes and investor ids are checked server-side). Ignore unknown `type`s.
 
-**[live] `POST /voice/narrate`** body `{ eventId: number }` → `{ say: string, scene: SceneCommand[] }`, or `204` when the event doesn't get a line, `404` for an unknown id. Instant (fixed lines, no Claude). Call it for live events from the stream (`sale`, `threshold_crossed`, `intro_requested`, `matched`, `intro_declined`, `deal_opened`, `split_payout`, `deal_repaid`, `killer_signal`, `store_launched`, `research_done`) and queue the line; never talk over the founder's question.
+**[live] `POST /voice/narrate`** body `{ eventId: number }` → `{ say: string, scene: SceneCommand[] }`, or `204` when the event doesn't get a line, `404` for an unknown id. Instant (fixed lines, no Claude). Call it for live events from the stream (`sale`, `threshold_crossed`, `intro_requested`, `matched`, `intro_declined`, `deal_opened`, `tranche_unlocked`, `split_payout`, `deal_repaid`, `killer_signal`, `store_launched`, `research_done`) and queue the line; never talk over the founder's question.
 
 ---
 
@@ -466,6 +494,8 @@ The UI should ignore event types it doesn't know.
 | [live] `matched` | `{ startupName }` | startup + investor | Frosted windows clear |
 | [live] `intro_declined` | `{ refundedCredits: 0, direction }` | startup + investor | DECLINED stamp |
 | [live] `deal_opened` | `{ dealId, terms, splitId, recipients }` | startup | Branch lines appear |
+| [live] `split_started` | `{ dealId, splitId, funded, committed }` | startup | The branch line connects: payouts begin |
+| [live] `tranche_unlocked` | `{ dealId, milestone: Milestone, amount, funded, committed }` | startup; investors only of that deal | Milestone flag on the branch line, money unlocks |
 | [live] `split_payout` | `{ dealId, estimated: true, payouts: { storeId, investorId, amount }[] }` (B09) | startup | Coins fly to stations (label as estimated) |
 | [live] `deal_repaid` | `{ dealId, repaid, estimated: true }` | startup | Branch decouples |
 | [live] `capital_confirmed` | `{ dealId, investorId, amount, confirmedBy: "founder" }` | that investor + the startup's founder | The investor's station lights up as "capital received (founder-confirmed)" |

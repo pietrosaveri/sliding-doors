@@ -9,6 +9,8 @@ export interface Thesis {
   minGrowthPct?: number;
   maxChurnPct?: number;
   minActiveSubscriptions?: number;
+  /** Minimum paying customers verified by CREEM (one-time buyers count too): a milestone like "3 paying companies". */
+  minCustomers?: number;
 }
 
 export interface StartupFacts {
@@ -39,6 +41,9 @@ export function checkThesis(thesis: Thesis, startup: StartupFacts): ThesisCheck 
   }
   if (thesis.minActiveSubscriptions !== undefined) {
     add("subscriptions", t.activeSubscriptions >= thesis.minActiveSubscriptions, `${t.activeSubscriptions} ≥ ${thesis.minActiveSubscriptions}`);
+  }
+  if (thesis.minCustomers !== undefined) {
+    add("customers", t.customers >= thesis.minCustomers, `${t.customers} ≥ ${thesis.minCustomers}`);
   }
   if (thesis.minGrowthPct !== undefined) {
     add("growth", t.growthPct !== null && t.growthPct >= thesis.minGrowthPct, `${t.growthPct ?? "n/a"}% ≥ ${thesis.minGrowthPct}%`);

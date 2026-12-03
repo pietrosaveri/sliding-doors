@@ -61,7 +61,7 @@ describe("GET /startups/:id risk", () => {
     const post = (path: string, body?: unknown) => app.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     const { id } = (await (await post("/api/startups", { name: "X", oneLiner: "x", sector: "SaaS", country: "FI" })).json()) as { id: string };
     const investor = (await (await post("/api/investors", { name: "Angel", thesis: {} })).json()) as { id: string };
-    store.saveTraction(id, computeTraction({ currency: "EUR", monthlyRecurringRevenue: 10000, netMonthlyRecurringRevenue: 10000, activeSubscriptions: 10, totalCustomers: 10, totalRevenue: 30000, periods: [] }));
+    store.saveTraction(id, computeTraction({ currency: "EUR", monthlyRecurringRevenue: 1_000_000, netMonthlyRecurringRevenue: 1_000_000, activeSubscriptions: 10, totalCustomers: 10, totalRevenue: 3_000_000, periods: [] }));
     const detail = async (actor?: string) => (await (await app.request(`/api/startups/${id}`, { headers: actor ? { "X-Actor": actor } : {} })).json()) as { risk: string | null };
 
     expect((await detail()).risk).toBe("high"); // no research yet
@@ -87,7 +87,7 @@ describe("POST /startups/:id/offer", () => {
     });
     const res = await app.request("/api/startups", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "X", oneLiner: "x", sector: "SaaS", country: "FI" }) });
     const { id } = (await res.json()) as { id: string };
-    store.saveTraction(id, computeTraction({ currency: "EUR", monthlyRecurringRevenue: 10000, netMonthlyRecurringRevenue: 10000, activeSubscriptions: 10, totalCustomers: 10, totalRevenue: 30000, periods: [] }));
+    store.saveTraction(id, computeTraction({ currency: "EUR", monthlyRecurringRevenue: 1_000_000, netMonthlyRecurringRevenue: 1_000_000, activeSubscriptions: 10, totalCustomers: 10, totalRevenue: 3_000_000, periods: [] }));
     const offer = async (verdicts: RiskVerdict[]) => {
       store.saveResearch(id, "why_now", verdicts);
       return (await (await app.request(`/api/startups/${id}/offer`, { method: "POST" })).json()) as { risk: string; terms: unknown };
@@ -97,13 +97,13 @@ describe("POST /startups/:id/offer", () => {
 
   it("proposes the high-risk terms when every verdict is inconclusive", async () => {
     const { offer } = await setup();
-    expect(await offer([v("unclear"), v("unclear")])).toMatchObject({ risk: "high", terms: proposeTerms(10000, "high") });
+    expect(await offer([v("unclear"), v("unclear")])).toMatchObject({ risk: "high", terms: proposeTerms(1_000_000, "high") });
   });
 
   it("proposes terms from the balance of signals, and explains it", async () => {
     const { offer } = await setup();
-    expect(await offer([v("gone"), v("gone")])).toMatchObject({ risk: "low", terms: proposeTerms(10000, "low"), assessment: { score: 2, signals: 2 } });
+    expect(await offer([v("gone"), v("gone")])).toMatchObject({ risk: "low", terms: proposeTerms(1_000_000, "low"), assessment: { score: 2, signals: 2 } });
     expect(await offer([v("gone"), v("unclear")])).toMatchObject({ risk: "low" }); // unclear adds nothing either way
-    expect(await offer([v("still_alive"), v("weaker")])).toMatchObject({ risk: "medium", terms: proposeTerms(10000, "medium") });
+    expect(await offer([v("still_alive"), v("weaker")])).toMatchObject({ risk: "medium", terms: proposeTerms(1_000_000, "medium") });
   });
 });

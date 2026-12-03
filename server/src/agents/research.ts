@@ -238,7 +238,11 @@ export class ResearchPipeline {
   async twinInvestors(startup: Startup): Promise<TwinInvestorRow[]> {
     if (!this.deps.select) throw new Error("Keenable SELECT needs KEENABLE_API_KEY");
     const twins = this.need<Twin[]>(startup, "twins");
-    const result = await this.deps.select.query(twinInvestorsQuery(twins.map((t) => ({ name: t.name, about: t.similarity }))));
+    // SELECT reports "0 rows" as an error when the searches find no funding at all: that's an empty answer, not a failure.
+    const result = await this.deps.select.query(twinInvestorsQuery(twins.map((t) => ({ name: t.name, about: t.similarity })))).catch((err: unknown) => {
+      if (err instanceof Error && /produced 0 rows/i.test(err.message)) return { rows: [] as Record<string, string>[] };
+      throw err;
+    });
     // SELECT names companies as the press does ("Pear Therapeutics, Inc."): match either way round, and drop rows that belong to no twin.
     const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
     const twinOf = (company: string) => twins.find((t) => key(company) && (key(company).includes(key(t.name)) || key(t.name).includes(key(company))));

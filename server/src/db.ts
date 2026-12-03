@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS deals (
   terms TEXT NOT NULL,
   split_id TEXT,
   status TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  -- When the CREEM split began paying (ms); null while a milestone cheque waits for its first tranche.
+  split_started_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS deal_recipients (
   deal_id TEXT NOT NULL REFERENCES deals(id),
@@ -142,6 +144,10 @@ export function openDb(path: string, ticketTtlHours = DEFAULT_TICKET_TTL_HOURS):
   db.exec(SCHEMA);
   db.exec("BEGIN IMMEDIATE");
   try {
+    // Databases from before milestone cheques: every deal with a split started paying when it opened.
+    if (!db.prepare("PRAGMA table_info(deals)").all().some((column) => column.name === "split_started_at")) {
+      db.exec("ALTER TABLE deals ADD COLUMN split_started_at INTEGER; UPDATE deals SET split_started_at = created_at WHERE split_id IS NOT NULL;");
+    }
     const columns = db.prepare("PRAGMA table_info(tickets)").all();
     const legacy = columns.length > 0 && !columns.some((column) => column.name === "direction");
     if (legacy) db.exec("ALTER TABLE tickets RENAME TO legacy_tickets");
