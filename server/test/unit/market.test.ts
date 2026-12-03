@@ -213,6 +213,94 @@ describe("Matteo market intelligence", () => {
     expect(watch.snapshot(startup.id).signals).toHaveLength(1);
   });
 
+  function fundRun(monitorId: string, id = "run_1", name = "Nordic Fund II"): MonitorRun {
+    const quote = `${name} launches a new digital health seed fund`;
+    return { id, monitorId, status: "completed", output: { structured: { funds: [{ fund: name, focus: "Digital health", size: "40M EUR", url: "https://news.example/fund", quote }] }, error: null },
+      results: [{ url: "https://news.example/fund", title: quote, summary: quote, text: quote }],
+    } as MonitorRun;
+  }
+
+  it("extracts sourced new funds from completed runs, deduplicates globally and survives restart", async () => {
+    const [monitor] = await watch.funds.watch(startup.id);
+    expect((sdk.monitors.create.mock.calls[0]![0] as { search: { contentText: boolean } }).search.contentText).toBe(true);
+    expect(watch.funds.ingest(startup.id, monitor!.monitorId, fundRun(monitor!.monitorId))).toBe(1);
+    expect(watch.funds.ingest(startup.id, monitor!.monitorId, fundRun(monitor!.monitorId))).toBe(0);
+    const [second] = await watch.funds.watch(other.id);
+    expect(watch.funds.ingest(other.id, second!.monitorId, fundRun(second!.monitorId, "run_2"))).toBe(0);
+    expect(new KillerWatch("test", store, undefined, sdk.sdk).funds.list()).toHaveLength(1);
+    const saved = watch.funds.list()[0]!;
+    expect(saved).toMatchObject({ fund: "Nordic Fund II", matchedStartupIds: expect.arrayContaining([startup.id, other.id]) });
+    expect(saved.evidence[0]!.quote).toContain("launches");
+    expect(store.listEvents().filter((e) => e.type === "new_fund")).toHaveLength(1);
+  });
+
+  it.each(["invented_quote", "unretrieved_source", "unsafe_url", "unrelated_sector", "wrong_monitor"])("rejects %s fund extraction", async (kind) => {
+    const [monitor] = await watch.funds.watch(startup.id);
+    const run = fundRun(monitor!.monitorId);
+    const row = (run.output!.structured as { funds: Record<string, string>[] }).funds[0]!;
+    if (kind === "invented_quote") row.quote = "An invented claim not in any retrieved page";
+    if (kind === "unretrieved_source") row.url = "https://unretrieved.example/fund";
+    if (kind === "unsafe_url") row.url = "javascript:bad";
+    if (kind === "unrelated_sector") row.focus = "Fintech";
+    if (kind === "wrong_monitor") run.monitorId = "someone_else";
+    expect(watch.funds.ingest(startup.id, monitor!.monitorId, run)).toBe(0);
+    expect(watch.funds.list()).toEqual([]);
+  });
+
+  it("does not skip an older queued fund run that completes later", async () => {
+    const [monitor] = await watch.funds.watch(startup.id);
+    const old = fundRun(monitor!.monitorId, "old_run", "Nordic Fund II");
+    sdk.runs.set(monitor!.monitorId, [fundRun(monitor!.monitorId, "new_run", "Nordic Fund III"), { ...old, status: "queued" }]);
+    expect(await watch.funds.pollOnce()).toBe(1);
+    sdk.runs.get(monitor!.monitorId)![1] = old;
+    expect(await watch.funds.pollOnce()).toBe(1);
+    expect(await watch.funds.pollOnce()).toBe(0);
+    expect(watch.funds.list()).toHaveLength(2);
+  });
+
+  it("verifies signed fund runs and deduplicates push and pull delivery", async () => {
+    const [monitor] = await watch.funds.watch(startup.id);
+    const run = fundRun(monitor!.monitorId);
+    const payload = { type: "monitor.run.completed", data: { monitor_id: monitor!.monitorId, run: { id: run.id, monitor_id: run.monitorId, status: run.status, output: run.output, results: run.results } } };
+    const event = signed(payload);
+    expect(await watch.funds.handleDelivery(startup.id, event.raw, new Headers())).toBe(false);
+    expect(await watch.funds.handleDelivery(startup.id, event.raw, event.headers)).toBe(true);
+    expect(watch.funds.list()).toHaveLength(1);
+    sdk.runs.set(monitor!.monitorId, [run]);
+    expect(await watch.funds.pollOnce()).toBe(0);
+    expect(store.listEvents().filter((e) => e.type === "new_fund")).toHaveLength(1);
+    expect(watch.funds.list()[0]!.size).toBeNull(); // amount absent from the source
+  });
+
+  it("delivers new funds over SSE with private startup associations removed", async () => {
+    const [monitor] = await watch.funds.watch(startup.id);
+    const response = await api.app.request(`/api/events/stream?actor=${encodeURIComponent(viewer())}`);
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    try {
+      expect(decoder.decode((await reader.read()).value)).toContain(": heartbeat");
+      watch.funds.ingest(startup.id, monitor!.monitorId, fundRun(monitor!.monitorId));
+      const event = decoder.decode((await reader.read()).value);
+      expect(event).toContain("event: new_fund");
+      expect(event).toContain("Nordic Fund II");
+      expect(event).not.toContain(startup.id);
+      expect(event).not.toContain(other.id);
+    } finally { await reader.cancel(); }
+  });
+
+  it("exposes cached new funds and global events without leaking hidden startup associations", async () => {
+    const [monitor] = await watch.funds.watch(startup.id);
+    watch.funds.ingest(startup.id, monitor!.monitorId, fundRun(monitor!.monitorId));
+    const own = await (await call("/funds/new")).json();
+    expect(own[0].matchedStartupIds).toEqual([startup.id]);
+    expect((await (await call("/funds/new", viewer())).json())[0].matchedStartupIds).toEqual([]);
+    const events = await (await call("/events", viewer())).json();
+    expect(events.find((e: { type: string }) => e.type === "new_fund").payload.matchedStartupIds).toEqual([]);
+    api = rebuild(false); // a configured key is not needed to read the cache
+    expect((await (await call("/funds/new")).json())).toHaveLength(1);
+    expect((await call(`/startups/${startup.id}/funds/watch`, viewer(), "POST")).status).toBe(403);
+  });
+
   it("preserves privacy after the teammate's research/launch route extraction", async () => {
     for (const suffix of ["curves", "compare"]) expect((await call(`/startups/${startup.id}/${suffix}`, viewer())).status).toBe(403);
     const job = api.jobs.start("research", startup.id, [], async () => undefined);

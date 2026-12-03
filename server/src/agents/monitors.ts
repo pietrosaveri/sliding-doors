@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Keenable, verifyWebhook, type MonitorResult } from "keenable";
 import type { WhyNowVerdict } from "./scout.js";
 import type { Store } from "../store.js";
+import { FundWatch } from "./funds.js";
 import { sourceUrl } from "./market.js";
 
 export interface WatchedKiller {
@@ -19,11 +20,13 @@ export interface KillerSignal {
 /** Durable local inventory; a result is an observation, not proof a risk worsened. */
 export class KillerWatch {
   private readonly sdk: Pick<Keenable, "monitors">;
+  readonly funds: FundWatch;
   private readonly working = new Map<string, Promise<unknown>>();
   private polling: Promise<number> | null = null;
 
   constructor(apiKey: string, private readonly store: Store, private readonly publicUrl?: string, sdk?: Pick<Keenable, "monitors">) {
     this.sdk = sdk ?? new Keenable({ apiKey, clientSource: "sliding-doors" });
+    this.funds = new FundWatch(store, this.sdk, publicUrl);
   }
 
   /** Merge indicators; checkpoint each create so a later failure can resume. */
@@ -120,7 +123,7 @@ export class KillerWatch {
       }
     }
     for (const s of this.store.listStartups()) if (this.watched(s.id).length) this.store.saveResearch(s.id, "killer_watch_error", failed.has(s.id) ? "Unable to read one or more killer monitors; retry on the next poll" : null);
-    return alerts;
+    return alerts + await this.funds.pollOnce();
   }
 
   /** Verify first; lifecycle notifications never become false risk alerts. */

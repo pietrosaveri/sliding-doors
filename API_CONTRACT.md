@@ -40,7 +40,7 @@ Marks are plain text: no emojis in this file (or anywhere in the repo).
 - An unmatched investor gets `name: null`, `oneLiner: null`, `creemStoreId: null` and the `codename` in startup lists/detail. The feed keeps its existing `AnonymousProfile` shape (`name` omitted until matched). Each investor's accepted match is checked independently; another investor's match grants no visibility.
 - Anonymous startup detail keeps traction but sets every research field to `null` (research text, pricing and checkout links can reveal identity). It returns only the calling investor's matches/tickets and no deals. After matching, research is visible, but matches, tickets and deal recipients remain limited to that investor; deals are returned only when they participate. A founder sees their own full detail; other startups remain anonymous to them.
 - All non-read actions under `/startups/:id/*` require that startup's founder (`403` otherwise), including intro responses, launch, research, offer, deals/reset/verify, watch, traction refresh and checkout creation. Private `/investors/:id/*` resources/actions require that investor; `GET /investors/:id/real-deals` is the public market-intelligence exception for either role.
-- Event history and SSE share one visibility policy. Investor-scoped events go only to that investor and, when startup-scoped, that startup's founder. Unmatched startup event payloads use an allowlist: names, pricing/checkout text, URLs and unknown payload fields are withheld. Unknown anonymous event types have `{}` payloads. Matched investors see only their own entries in `deal_opened.recipients` / `split_payout.payouts`. Global backtest events expose only `jobId`, `step` and `status` (no error/detail text); other unknown global events are withheld. Identity visibility is rechecked at delivery, including on an already-open stream.
+- Event history and SSE share one visibility policy. Investor-scoped events go only to that investor and, when startup-scoped, that startup's founder. Unmatched startup event payloads use an allowlist: names, pricing/checkout text, URLs and unknown payload fields are withheld. Unknown anonymous event types have `{}` payloads. Matched investors see only their own entries in `deal_opened.recipients` / `split_payout.payouts`. Global `new_fund` events expose public fund information but filter `matchedStartupIds` to startups the actor may identify. Global backtest events expose only `jobId`, `step` and `status` (no error/detail text); other unknown global events are withheld. Identity visibility is rechecked at delivery, including on an already-open stream.
 - **Compatibility:** without `REQUIRE_ACTOR=true`, requests with no actor retain the legacy full-access behaviour, as agreed for the UI transition. An explicit malformed or unknown actor always returns `401`; an actor never falls back to legacy access. **This mode does not enforce privacy against callers that omit the header.** After the UI sends actors, set `REQUIRE_ACTOR=true` in the server environment and restart; missing actor then returns `401`. `createApp({ requireActor: true })` provides the same strict mode for tests.
 - Health, `POST /startups` and `POST /investors` onboarding are actor-exempt (new IDs do not yet exist). Webhooks retain their signature checks; `/agent/*` retains bearer authentication. CORS preflight needs no actor. `?actor=` is accepted only on SSE; conflicting header/query identities or repeated actor query parameters return `400`.
 - Actor responses use `Cache-Control: no-store`; do not share cached founder responses with investor views. Both event endpoints accept a nonnegative safe-integer cursor; malformed cursors return `400`. Replay and live delivery apply the same policy and reconnect supports `Last-Event-ID`.
@@ -280,10 +280,20 @@ Secrets are never returned. `signals` keeps the newest 200 observations; `error`
 ```
 Only sourced rows whose company matches a cached twin (case/punctuation/legal suffixes normalised) are included. Backers of `alive`/`acquired` twins sort first, then weighted score and name. Score = `(survivorsBacked + 0.25 × otherTwinsBacked) / numberOfTwins`; repeated rounds of the same twin do not inflate it. `platformInvestorId` is set only for a unique exact normalised platform name; ambiguity/namesakes stay `null`. Empty cache → `[]`; owning founder or matched investor only.
 
-**[planned] `GET /funds/new`** (Matteo) → F18, new funds spotted by monitors:
+**[live] `GET /funds/new`** → F18, cache-only new funds spotted by monitors:
 ```json
-[ { "fund": "Nordic Health Seed II", "size": "€40M", "focus": "digital health, Nordics", "url": "https://...", "foundAt": 1764756000000, "matchedStartupIds": ["..."] } ]
+[ { "fund": "Nordic Health Seed II", "size": "€40M", "focus": "digital health, Nordics", "url": "https://...", "foundAt": 1764756000000, "matchedStartupIds": ["..."], "sectors": ["Digital health"], "evidence": [{ "url": "https://...", "quote": "A verbatim supporting passage" }] } ]
 ```
+`[]` before any discovery; works without a key for already-cached funds. `size` is `null` unless found in the cited page. Matching is conservative whole-phrase sector matching; both focus and retrieved source must support a matched sector. The actor sees associations only with their own/matched startups.
+
+**[live] `POST /startups/:id/funds/watch`** → `{ monitors: [{ monitorId, query, sector, lastRunId }] }`. Starts one daily new-fund search for the startup's sector, idempotently; no research prerequisite. Does not run automatically on startup creation.
+**[live] `GET /startups/:id/funds/watch`** → `{ monitors: [...], error: string | null }`, cached, no secrets. Owning founder or matched investor only.
+**[live] `DELETE /startups/:id/funds/watch`** → `{ deleted: number }`.
+**[live] `POST /startups/:id/funds/watch/trigger`** → `{ triggered: number }`, at most once per minute.
+
+Mutations are founder-only. The monitor asks for structured fund-launch records with verbatim quotes. Only completed outputs with a valid HTTP(S) source actually retrieved in that run, grounded quote, supported fund name and relevant sector create `new_fund` events. Deduplication persists across deliveries/restarts and uses fund name + canonical source URL (tracking parameters ignored); separate sources are kept rather than incorrectly merging namesakes. Newly created monitors may have no news; triggering does not guarantee a result.
+
+Killer and fund monitors share the existing minute poll locally; a one-line deployed poll hook also provides fallback alongside signed webhooks. Fund webhooks use `POST /webhooks/keenable-funds/:startupId` and validate the run's monitor ID. Polling scans completed runs without skipping an older run that finishes late. Inventory and results are stored per startup in existing research rows. Do not start case-specific monitors/precomputation until the demo startup/dataset is selected; temporary live-test monitors are deleted.
 
 ### Deals (Dealmaker)
 
@@ -396,7 +406,7 @@ The UI should ignore event types it doesn't know.
 | [live] `backtest_step` / `backtest_done` | same as `research_step` / `research_done` | — | Backtest progress |
 | [live] `real_deals_ready` | `{ fund, deals: number }` | investor | Departure board updates |
 | [live] `real_deals_failed` | `{ fund, error }` (generic error) | investor | Keep previous board; offer retry |
-| [planned] `new_fund` (Matteo) | `{ fund, size, focus, url, matchedStartupIds }` | — | New station being built |
+| [live] `new_fund` | `{ fund, size, focus, url, foundAt, matchedStartupIds, sectors, evidence }` | — | New station being built; associations filtered per actor |
 
 **Refetch rule.** After `sale`, `traction_updated`, `threshold_crossed`, `matched`, `intro_*`, `deal_*`, `split_payout` or `demo_reset`, refetch `GET /startups/:id` and the current investor's `GET /investors/:id/feed`. Events carry enough to animate right away; the refetch brings the full state.
 

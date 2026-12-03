@@ -130,6 +130,11 @@ export function eventFor(store: Store, actor: Actor | null, event: AppEvent): Ap
     const payload = event.payload as Record<string, unknown>;
     return { ...event, payload: Object.fromEntries(["jobId", "step", "status"].filter((key) => key in payload).map((key) => [key, payload[key]])) };
   }
+  if (event.type === "new_fund" && !event.startupId && !event.investorId) {
+    const payload = event.payload as { matchedStartupIds?: string[] } & Record<string, unknown>;
+    const safe = Object.fromEntries(["fund", "size", "focus", "url", "foundAt", "evidence", "sectors"].filter((key) => key in payload).map((key) => [key, payload[key]]));
+    return { ...event, payload: { ...safe, matchedStartupIds: (payload.matchedStartupIds ?? []).filter((id) => canSeeStartup(store, actor, id)) } };
+  }
   const ownsStartup = actor.role === "founder" && event.startupId === actor.id;
   if (event.investorId && !ownsStartup && !(actor.role === "investor" && event.investorId === actor.id)) return null;
   if (!event.startupId) {

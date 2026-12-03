@@ -39,6 +39,7 @@ serve({ fetch: app.fetch, port: config.PORT }, (info) => {
 });
 
 // Without a public URL, CREEM queues events for us; drain them every few seconds.
+if (config.PUBLIC_URL && killerWatch) setInterval(() => void killerWatch.pollOnce().catch(() => console.error("Keenable monitor poll failed")), 60_000);
 // Keenable monitors run daily at most, so their results are pulled once a minute.
 if (!config.PUBLIC_URL) {
   let running = false;

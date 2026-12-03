@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import { MarketIntelligence, rankTwinInvestors } from "../../agents/market.js";
 import { KILLER_CATEGORIES, type WhyNowVerdict } from "../../agents/scout.js";
 import { MonitorLimitError, type WatchedKiller } from "../../agents/monitors.js";
+import { cachedFunds, type FundMonitor } from "../../agents/funds.js";
 import type { AppDeps } from "../app.js";
 import { actorFor, canSeeStartup } from "../auth.js";
 import { HttpError, requireResearch, requireSelect, requireStartup } from "../helpers.js";
@@ -58,6 +59,24 @@ export function register(app: Hono, deps: Deps): MarketIntelligence {
     return c.json(rankTwinInvestors(store, startup.id));
   });
 
+  app.post("/api/startups/:id/funds/watch", async (c) => c.json({ monitors: await watch().funds.watch(requireStartup(store, c.req.param("id")).id) }));
+  app.get("/api/startups/:id/funds/watch", (c) => {
+    const startup = requireStartup(store, c.req.param("id"));
+    assertVisible(c, startup.id, deps);
+    return c.json({ monitors: (store.getResearch<FundMonitor[]>(startup.id, "fund_monitors") ?? []).map(({ secret: _secret, ...m }) => m), error: store.getResearch(startup.id, "fund_watch_error") });
+  });
+  app.delete("/api/startups/:id/funds/watch", async (c) => c.json({ deleted: await watch().funds.unwatch(requireStartup(store, c.req.param("id")).id) }));
+  app.post("/api/startups/:id/funds/watch/trigger", async (c) => c.json({ triggered: await watch().funds.trigger(requireStartup(store, c.req.param("id")).id) }));
+  app.get("/api/funds/new", (c) => {
+    const actor = actorFor(c);
+    const funds = cachedFunds(store);
+    return c.json(funds.map((fund) => ({ ...fund, matchedStartupIds: fund.matchedStartupIds.filter((id) => canSeeStartup(store, actor, id)) })));
+  });
+  app.post("/api/webhooks/keenable-funds/:startupId", async (c) => {
+    const startup = requireStartup(store, c.req.param("startupId"));
+    const ok = await watch().funds.handleDelivery(startup.id, await c.req.text(), c.req.raw.headers);
+    return ok ? c.json({ ok: true }) : c.json({ error: "Bad signature" }, 401);
+  });
   return market;
 }
 
