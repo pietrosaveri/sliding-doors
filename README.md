@@ -1,4 +1,4 @@
-# Arctic Express project (name TBD)
+# Sliding Doors
 
 Startups learn how to sell from the startups that came before them, and get funded by their own sales.
 
