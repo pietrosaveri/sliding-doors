@@ -272,13 +272,13 @@ Secrets are never returned. `signals` keeps the newest 200 observations; `error`
 `deals: []`, `refreshedAt: null`, `status: "idle"` before the first refresh. Status is `idle | refreshing | ready | failed`. A failed/interrupted refresh retains the last good deals/date and exposes a generic error. Focus compares at most the 10 latest sourced, deduplicated companies with the calling investor's stated sectors, using whole-phrase matching; it is a heuristic, not semantic thesis verification. Missing dates/sectors remain unknown.
 **[live] `POST /investors/:id/real-deals/refresh`** body `{ fund?: string }` (or no body) → `202 { ok: true }` immediately. Owner-investor only with actor-aware requests; simultaneous refreshes for the same fund share a single SELECT and notify every requesting investor. Success emits `real_deals_ready`; failure emits `real_deals_failed`. A later explicit POST retries. No key → `503`. The fund-level cache uses existing SQLite settings because research rows require a startup; no schema migration.
 
-**[planned] `GET /startups/:id/twin-investors`** (Matteo) → F16, ranked:
+**[live] `GET /startups/:id/twin-investors`** → F16, ranked, cache-only:
 ```json
 [ { "investor": "Example Ventures", "score": 0.9, "survivorsBacked": 1, "twinsBacked": 2,
     "twins": [ { "twin": "MySeizureDiary", "twinStatus": "alive", "rounds": "seed", "firstSeen": "2018-05", "source": "https://..." } ],
     "platformInvestorId": null } ]
 ```
-`platformInvestorId` is set when that fund is also an investor on our platform.
+Only sourced rows whose company matches a cached twin (case/punctuation/legal suffixes normalised) are included. Backers of `alive`/`acquired` twins sort first, then weighted score and name. Score = `(survivorsBacked + 0.25 × otherTwinsBacked) / numberOfTwins`; repeated rounds of the same twin do not inflate it. `platformInvestorId` is set only for a unique exact normalised platform name; ambiguity/namesakes stay `null`. Empty cache → `[]`; owning founder or matched investor only.
 
 **[planned] `GET /funds/new`** (Matteo) → F18, new funds spotted by monitors:
 ```json

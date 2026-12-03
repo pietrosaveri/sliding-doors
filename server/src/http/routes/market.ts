@@ -1,6 +1,6 @@
 import type { Hono, Context } from "hono";
 import { z } from "zod/v4";
-import { MarketIntelligence } from "../../agents/market.js";
+import { MarketIntelligence, rankTwinInvestors } from "../../agents/market.js";
 import { KILLER_CATEGORIES, type WhyNowVerdict } from "../../agents/scout.js";
 import { MonitorLimitError, type WatchedKiller } from "../../agents/monitors.js";
 import type { AppDeps } from "../app.js";
@@ -50,6 +50,12 @@ export function register(app: Hono, deps: Deps): MarketIntelligence {
     const body = z.object({ fund: FundName.optional() }).strict().parse(input === undefined ? {} : input);
     market.refresh(c.req.param("id"), body.fund);
     return c.json({ ok: true }, 202);
+  });
+
+  app.get("/api/startups/:id/twin-investors", (c) => {
+    const startup = requireStartup(store, c.req.param("id"));
+    assertVisible(c, startup.id, deps);
+    return c.json(rankTwinInvestors(store, startup.id));
   });
 
   return market;

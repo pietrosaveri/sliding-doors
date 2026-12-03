@@ -100,3 +100,31 @@ export function cleanDeals(rows: Record<string, string>[]): FundDeal[] {
   }).sort((a, b) => b.announced.localeCompare(a.announced) || a.company.localeCompare(b.company))
     .filter((d) => { const key = companyKey(d.company); if (!key || seen.has(key)) return false; seen.add(key); return true; });
 }
+
+interface TwinBacking { twin: string; twinStatus: Twin["status"]; rounds: string; firstSeen: string; source: string }
+export interface RankedInvestor { investor: string; score: number; survivorsBacked: number; twinsBacked: number; twins: TwinBacking[]; platformInvestorId: string | null }
+
+/** Purely cached ranking; no SELECT or model call on reads. */
+export function rankTwinInvestors(store: Store, startupId: string): RankedInvestor[] {
+  const twins = store.getResearch<Twin[]>(startupId, "twins") ?? [];
+  const rows = store.getResearch<Record<string, string>[]>(startupId, "twin_investors") ?? [];
+  const grouped = new Map<string, { investor: string; twins: Map<string, TwinBacking> }>();
+  for (const row of rows) {
+    const source = sourceUrl(row.source);
+    const key = companyKey(row.investor ?? "");
+    const twin = twins.find((t) => companyKey(t.name) === companyKey(row.company || row.twin || ""));
+    if (!source || !key || !twin) continue;
+    const group = grouped.get(key) ?? { investor: row.investor!.trim(), twins: new Map<string, TwinBacking>() };
+    const twinKey = companyKey(twin.name);
+    const prior = group.twins.get(twinKey);
+    group.twins.set(twinKey, { twin: twin.name, twinStatus: twin.status, rounds: [...new Set([prior?.rounds, row.rounds].flatMap((r) => (r ?? "").split(",").map((s) => s.trim()).filter(Boolean)))].join(", "), firstSeen: [prior?.firstSeen, row.first_seen].filter((date): date is string => Boolean(date && /^\d{4}-\d{2}(?:-\d{2})?$/.test(date))).sort()[0] ?? "", source: prior?.source ?? source });
+    grouped.set(key, group);
+  }
+  const platform = store.listInvestors();
+  return [...grouped].map(([key, group]) => {
+    const backed = [...group.twins.values()].sort((a, b) => a.twin.localeCompare(b.twin));
+    const survivorsBacked = backed.filter((t) => t.twinStatus === "alive" || t.twinStatus === "acquired").length;
+    const matches = platform.filter((i) => companyKey(i.name) === key);
+    return { investor: group.investor, score: Number(((survivorsBacked + (backed.length - survivorsBacked) * 0.25) / Math.max(twins.length, 1)).toFixed(4)), survivorsBacked, twinsBacked: backed.length, twins: backed, platformInvestorId: matches.length === 1 ? matches[0]!.id : null };
+  }).sort((a, b) => b.survivorsBacked - a.survivorsBacked || b.score - a.score || a.investor.localeCompare(b.investor));
+}

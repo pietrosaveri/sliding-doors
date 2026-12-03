@@ -74,6 +74,7 @@ Owns: `src/http/auth.ts`, `src/clients/keenable-select.ts`, `src/agents/monitors
 - **B02 backend implemented**, including compatibility with the pulled `e4367ca` research/launch refactor and privacy guards on research jobs, curves and comparisons. Missing actors still retain legacy access until the UI switches to `X-Actor` / SSE `?actor=`; then enable `REQUIRE_ACTOR=true` and complete the shared check before closing B02.
 - **X3 implemented:** cached monitor/signal reads, manual indicators before research, idempotent and resumable lifecycle, paginated/deduplicated observations, generic poll errors and trigger cooldown. Creating monitors for the final case is still pending its selection.
 - **X4 implemented:** cache-only fund boards, background refresh with shared paid calls, stated-vs-actual focus, preserved good cache on failure and ready/failed events. **UI:** GET now returns the documented object rather than the old array.
+- **X5 implemented:** cached, sourced survivor-first ranking, distinct-twin counts, conservative name matching and unique platform-investor links.
 
 ---
 

@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Keenable, MonitorResult, MonitorRun } from "keenable";
 import { KillerWatch } from "../../src/agents/monitors.js";
-import { sectorMatches, sourceUrl } from "../../src/agents/market.js";
+import { rankTwinInvestors, sectorMatches, sourceUrl } from "../../src/agents/market.js";
 import type { Twin } from "../../src/agents/scout.js";
 import { KeenableClient } from "../../src/clients/keenable.js";
 import type { KeenableSelect } from "../../src/clients/keenable-select.js";
@@ -115,6 +115,27 @@ describe("Matteo market intelligence", () => {
     expect(sourceUrl("https://user:password@example.com")).toBeNull();
     expect((await call(`/investors/${investor.id}/real-deals/refresh`, founder(), "POST")).status).toBe(403);
     expect((await call(`/investors/${investor.id}/real-deals/refresh`, viewer(), "POST", { fund: "" })).status).toBe(400);
+  });
+
+  it("ranks surviving twins first, merges legal aliases and keeps ambiguous platform links null", async () => {
+    const twin = (name: string, status: Twin["status"]): Twin => ({ name, status, url: null, startYear: 2020, endYear: null, similarity: "example", evidence: [] });
+    store.saveResearch(startup.id, "twins", [twin("Nile", "alive"), twin("Fallen", "dead")]);
+    store.saveResearch(startup.id, "twin_investors", [
+      { ...deal("Nile"), investor: investor.name, rounds: "seed", first_seen: "2021-01" },
+      { ...deal("Nile Inc."), investor: `${investor.name} LLC`, rounds: "series A", first_seen: "2022-01" },
+      { ...deal("Fallen"), investor: "Dead-only Fund", rounds: "seed" },
+      { ...deal("Nile unrelated"), twin: "Nile", investor: "Wrong namesake" },
+      { ...deal("Nile"), investor: "Unsafe Fund", source: "javascript:bad" },
+    ]);
+    const ranked = rankTwinInvestors(store, startup.id);
+    expect(ranked.map((r) => r.investor)).toEqual([investor.name, "Dead-only Fund"]);
+    expect(ranked[0]).toMatchObject({ survivorsBacked: 1, twinsBacked: 1, platformInvestorId: investor.id });
+    expect(ranked[0]!.twins[0]!.rounds).toContain("series A");
+    store.addInvestor({ name: `${investor.name} Ltd`, creemStoreId: "sto_ambiguous", thesis: {} });
+    expect(rankTwinInvestors(store, startup.id)[0]!.platformInvestorId).toBeNull();
+    expect((await call(`/startups/${startup.id}/twin-investors`, viewer())).status).toBe(403);
+    expect((await call(`/startups/${startup.id}/twin-investors`)).status).toBe(200);
+    expect(query).not.toHaveBeenCalled();
   });
 
   it("starts manual killer indicators, caches reads, updates queries and strips secrets", async () => {
