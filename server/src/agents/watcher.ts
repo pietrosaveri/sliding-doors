@@ -39,6 +39,8 @@ export class Watcher {
       this.matchmaker.evaluate(startup, traction);
       this.dealmaker.unlockTranches(startup, traction);
     });
+    // A milestone cheque whose first tranche just unlocked gets its CREEM split now.
+    await this.dealmaker.startSplits(startup);
     return traction;
   }
 

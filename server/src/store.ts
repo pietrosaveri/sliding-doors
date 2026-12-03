@@ -54,8 +54,13 @@ export interface DealRecord {
   status: DealStatus;
   /** `received` is computed by us from sales, not confirmed by CREEM. `capitalConfirmedAt`: when the founder confirmed this investor's money arrived (B09). */
   recipients: { storeId: string; investorId: string | null; sharePct: number; received: number; capitalConfirmedAt?: number | null }[];
-  /** Unix ms. Payments recorded before this moment never went through this deal's split. */
+  /** Unix ms: when the deal was opened. */
   createdAt: number;
+  /**
+   * Unix ms: when its CREEM split began paying. Payments recorded before it never went
+   * through the split. Null while a milestone cheque waits for its first tranche (no split yet).
+   */
+  splitStartedAt: number | null;
 }
 
 export interface AppEvent {
@@ -304,12 +309,13 @@ export class Store {
 
   // --- deals ---
 
-  addDeal(d: Omit<DealRecord, "id" | "createdAt">): DealRecord {
-    const deal: DealRecord = { ...d, id: randomUUID(), createdAt: Date.now() };
+  addDeal(d: Omit<DealRecord, "id" | "createdAt" | "splitStartedAt">): DealRecord {
+    const now = Date.now();
+    const deal: DealRecord = { ...d, id: randomUUID(), createdAt: now, splitStartedAt: d.splitId ? now : null };
     this.atomic(() => {
       this.db
-        .prepare("INSERT INTO deals (id, startup_id, terms, split_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(deal.id, d.startupId, JSON.stringify(d.terms), d.splitId, d.status, deal.createdAt);
+        .prepare("INSERT INTO deals (id, startup_id, terms, split_id, status, created_at, split_started_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(deal.id, d.startupId, JSON.stringify(d.terms), d.splitId, d.status, deal.createdAt, deal.splitStartedAt);
       for (const r of d.recipients) {
         this.db
           .prepare("INSERT INTO deal_recipients (deal_id, store_id, investor_id, share_pct, received) VALUES (?, ?, ?, ?, ?)")
@@ -342,6 +348,11 @@ export class Store {
   /** Records that the founder received this investor's capital (outside the platform). False if already recorded. */
   confirmCapital(dealId: string, investorId: string, at = Date.now()): boolean {
     return this.db.prepare("INSERT OR IGNORE INTO capital_receipts (deal_id, investor_id, confirmed_at) VALUES (?, ?, ?)").run(dealId, investorId, at).changes > 0;
+  }
+
+  /** Records the CREEM split a waiting milestone cheque just got; it pays from now on. */
+  setDealSplit(dealId: string, splitId: string, startedAt = Date.now()): void {
+    this.db.prepare("UPDATE deals SET split_id = ?, split_started_at = ? WHERE id = ?").run(splitId, startedAt, dealId);
   }
 
   setDealTerms(dealId: string, terms: DealTerms): void {
@@ -510,7 +521,7 @@ export class Store {
       received: r.received,
       capitalConfirmedAt: r.investor_id ? (confirmed.get(r.investor_id) ?? null) : null,
     }));
-    return { id: row.id, startupId: row.startup_id, terms: JSON.parse(row.terms) as DealTerms, splitId: row.split_id, status: row.status as DealStatus, recipients, createdAt: row.created_at };
+    return { id: row.id, startupId: row.startup_id, terms: JSON.parse(row.terms) as DealTerms, splitId: row.split_id, status: row.status as DealStatus, recipients, createdAt: row.created_at, splitStartedAt: row.split_started_at };
   }
 }
 
@@ -545,6 +556,7 @@ interface DealRow {
   split_id: string | null;
   status: string;
   created_at: number;
+  split_started_at: number | null;
 }
 interface RecipientRow {
   store_id: string;

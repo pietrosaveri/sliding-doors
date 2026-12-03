@@ -43,6 +43,7 @@ export class FakeCreem implements CreemGateway {
     return (this.sales.get(apiKey) ?? []).map(() => "active");
   }
   async createSplit(_apiKey: string, storeId: string, recipients: RecipientShare[]) {
+    this.call("createSplit");
     const id = `split_${this.nextId++}`;
     this.splits.set(id, { storeId, recipients });
     return { id };

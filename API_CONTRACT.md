@@ -131,7 +131,8 @@ interface Deal {
   recipients: { storeId: string; investorId: string | null /* null = platform cut */; sharePct: number; received: number; cap: number | null;
     capital: "pledged" | "confirmed" | null /* null for the platform cut */; capitalConfirmedAt: number | null }[];
   repayment: Repayment;
-  createdAt: number;  // live: when the deal (and its split) was opened; sales before it aren't paid out through it
+  createdAt: number;  // live: when the deal was opened
+  splitStartedAt: number | null;  // live: when its CREEM split began paying; sales before it aren't paid out through it. null while a milestone cheque waits for its first tranche (then splitId is null too)
   estimated: true; // [live] B09: `received` and `repayment` are computed by us from recorded sales; CREEM doesn't confirm payouts. Always show "estimated"
 }
 
@@ -381,7 +382,7 @@ Killer and fund monitors share the existing minute poll locally; a one-line depl
 ### Deals (Dealmaker)
 
 **[live] `POST /startups/:id/offer`** body `{ risk?: "low"|"medium"|"high" }` → `{ risk, assessment: { level, score, signals, reasons: string[] }, terms: DealTerms, repayment: Repayment }`. Proposed terms from verified MRR; risk defaults to the research (below), `assessment` explains it. `409` without traction.
-[live] **Below €2,000 MRR the offer is a milestone cheque**: €50,000 committed in three tranches, €5,000 at 3 paying customers, €15,000 at €1,000 MRR, €30,000 at €5,000 MRR. Share and cap follow the risk as usual. Tranches unlock only from traction verified by CREEM: when the deal opens (milestones already reached) and on every later traction refresh, each with a `tranche_unlocked` event. `unlockedAt` values sent in the terms are ignored. The repayment cap counts only unlocked money (`fundedAmount × capMultiple`); with nothing unlocked the cap is 0 and the deal isn't repaid.
+[live] **Below €2,000 MRR the offer is a milestone cheque**: €50,000 committed in three tranches, €5,000 at 3 paying customers, €15,000 at €1,000 MRR, €30,000 at €5,000 MRR. Share and cap follow the risk as usual. Tranches unlock only from traction verified by CREEM: when the deal opens (milestones already reached) and on every later traction refresh, each with a `tranche_unlocked` event. `unlockedAt` values sent in the terms are ignored. The repayment cap counts only unlocked money (`fundedAmount × capMultiple`); with nothing unlocked the cap is 0 and the deal isn't repaid. **No split before the first tranche:** a cheque with nothing unlocked opens with `splitId: null` and pays no one; the CREEM split is created when the first tranche unlocks (event `split_started`), and only sales from then on are paid out. If CREEM fails to create it, the next traction refresh retries.
 [live] The default risk policy (`assessRisk` in `server/src/domain/deal.ts`), a balance of sourced signals:
 - Only **market causes** count (`nobody_pays`, `price`, `no_distribution_channel`, `market_not_ready`, `regulation`, `competition`, `technology`). A twin's own `team` or `ran_out_of_money` are lessons, shown but not scored (and not sent to why-now).
 - **Red** −1: a market cause still alive. **Green**: gone +1, weaker +0.5, each twin still operating +1 (at most 2). `unclear` verdicts add nothing.
@@ -474,6 +475,7 @@ The UI should ignore event types it doesn't know.
 | [live] `matched` | `{ startupName }` | startup + investor | Frosted windows clear |
 | [live] `intro_declined` | `{ refundedCredits: 0, direction }` | startup + investor | DECLINED stamp |
 | [live] `deal_opened` | `{ dealId, terms, splitId, recipients }` | startup | Branch lines appear |
+| [live] `split_started` | `{ dealId, splitId, funded, committed }` | startup | The branch line connects: payouts begin |
 | [live] `tranche_unlocked` | `{ dealId, milestone: Milestone, amount, funded, committed }` | startup; investors only of that deal | Milestone flag on the branch line, money unlocks |
 | [live] `split_payout` | `{ dealId, estimated: true, payouts: { storeId, investorId, amount }[] }` (B09) | startup | Coins fly to stations (label as estimated) |
 | [live] `deal_repaid` | `{ dealId, repaid, estimated: true }` | startup | Branch decouples |
