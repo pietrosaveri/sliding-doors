@@ -2,6 +2,14 @@
 
 **Learn from the startups that came before you. Then get funded by your own sales.**
 
+<h2 align="center">
+  👉 <a href="https://sliding-doors-5173.on.boat.dev">TRY IT HERE: sliding-doors-5173.on.boat.dev</a> 👈
+</h2>
+
+<p align="center">
+  <a href="https://sliding-doors-5173.on.boat.dev"><img src="https://img.shields.io/badge/%E2%96%B6%20TRY%20IT%20LIVE-sliding--doors-FF5A1F?style=for-the-badge" alt="Try Sliding Doors live" height="48"></a>
+</p>
+
 ![Sliding Doors: learn from the startups that came before you](docs/screenshots/1-landing.png)
 
 ## The idea
