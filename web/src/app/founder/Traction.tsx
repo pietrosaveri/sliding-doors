@@ -1,24 +1,19 @@
-import { useState } from "react";
 import { BarChart, Legend, LineChart, type Bar, type Line, type Marker } from "../charts";
 import { call } from "../session";
-import { Action, CountUp, Empty, ErrorNote, eur, host, Loading, Page, Pill, Section, STATUS, useLive, useLoad, useToasts, pct } from "../kit";
+import { Action, CountUp, Empty, ErrorNote, eur, host, Loading, Page, Pill, Section, STATUS, useLoad, pct } from "../kit";
 import type { Projection, StartupFull } from "../types";
 import type { RevenuePoint } from "../../api/types";
 import "./traction.css";
 
-const BILLING: Record<string, string> = { monthly: "/ month", yearly: "/ year", one_time: "once" };
 /** Theme colours only (theme.css): periwinkle, green, slate, red. */
 const SCENARIO_COLORS = ["#6f79b8", "#3fa66b", "#2b3150", "#d64545"];
 
 /** Watcher: revenue verified sale by sale on CREEM. */
 export function Traction({ id }: { id: string }) {
   const { data: s, error } = useLoad<StartupFull>(`/startups/${id}`);
-  const last = useLive((st) => st.last);
   if (error) return <ErrorNote error={error} />;
   if (!s) return <Loading />;
   const t = s.traction;
-  const launched = (s.research.launched ?? []).filter((x) => x.price > 0);
-  const lastSale = last?.type === "sale" && last.startupId === id ? last : null;
   return (
     <Page
       title="Traction"
@@ -66,7 +61,6 @@ export function Traction({ id }: { id: string }) {
         </>
       )}
       <Forecast id={id} />
-      <MakeSale id={id} launched={launched} lastSale={lastSale ? Number(lastSale.payload.amount ?? 0) : null} />
     </Page>
   );
 }
@@ -204,47 +198,6 @@ function Forecast({ id }: { id: string }) {
             ))}
           </tbody>
         </table>
-      )}
-    </Section>
-  );
-}
-
-/** Pick a tier, sell it with CREEM's test card. */
-function MakeSale({ id, launched, lastSale }: { id: string; launched: { name: string; price: number; billing: string; productId: string }[]; lastSale: number | null }) {
-  const cheapest = [...launched].sort((a, b) => a.price - b.price)[0];
-  const [tier, setTier] = useState<string | null>(null);
-  const chosen = launched.find((x) => x.productId === tier) ?? cheapest;
-  return (
-    <Section title="Make a sale" note="Pays one of your checkouts with CREEM's test card, from the server. The sale shows up on this page within about 15 seconds.">
-      {!launched.length || !chosen ? (
-        <Empty>Publish a paid tier first.</Empty>
-      ) : (
-        <div className="sale">
-          <div className="tier-pick stagger" role="radiogroup" aria-label="Tier to sell">
-            {launched.map((x) => {
-              const on = x.productId === chosen.productId;
-              return (
-                <button key={x.productId} role="radio" aria-checked={on} className={`tier-opt ${on ? "on" : ""}`} onClick={() => setTier(x.productId)}>
-                  <span className="tier-opt-radio" />
-                  <span className="tier-opt-name">{x.name}</span>
-                  <span className="tier-opt-price">
-                    {eur(x.price)} <small>{BILLING[x.billing] ?? ""}</small>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="sale-go">
-            <Action
-              kind="primary"
-              run={() => call(`/startups/${id}/demo-sale`, { body: { productId: chosen.productId } })}
-              done={() => useToasts.getState().push({ title: "Paying with the test card…", body: "The sale arrives in a few seconds." })}
-            >
-              Sell {chosen.name} · {eur(chosen.price)}
-            </Action>
-            {lastSale != null && <Pill tone="good">Last sale {eur(lastSale)}</Pill>}
-          </div>
-        </div>
       )}
     </Section>
   );
