@@ -29,6 +29,7 @@ import { ActorError, actorFor, actorMiddleware, anonymousStartup, canSeeStartup,
 import { OpenTicketError, TicketDesk } from "../agents/ticket-desk.js";
 import { registerTicketRoutes } from "./routes/tickets.js";
 import { registerDemoRoutes } from "./routes/demo.js";
+import { registerForecastRoutes } from "./routes/forecast.js";
 import { testPurchase, type TestPurchase } from "../clients/test-card.js";
 import { ConflictError, NotFoundError } from "../domain/errors.js";
 
@@ -132,6 +133,9 @@ export function createApp(deps: AppDeps) {
         curves: store.getResearch(startup.id, "curves"),
         verifiedRevenue: store.getResearch(startup.id, "verified_revenue"),
         revenueHistory: store.getResearch(startup.id, "revenue_history"),
+        favors: store.getResearch(startup.id, "favors"),
+        favorsNow: store.getResearch(startup.id, "favors_now"),
+        newFactors: store.getResearch(startup.id, "new_factors"),
       },
       deals: store.listDeals(startup.id).map((d) => dealmaker.summary(d)),
       matches: store.listMatchesForStartup(startup.id).map((m) => ({ ...m, investorName: store.getInvestor(m.investorId)?.name })),
@@ -169,6 +173,7 @@ export function createApp(deps: AppDeps) {
   registerResearchRoutes(app, { store, keenable, llm, select: deps.select, creemMode: deps.creemMode, jobs, riskOf: assessRisk });
   registerVoiceRoutes(app, { store, keenable, model: () => (llm ? claudeConductorFromEnv() : null) });
   registerDemoRoutes(app, { store, creem, dealmaker, purchase: deps.purchase ?? testPurchase });
+  registerForecastRoutes(app, { store });
 
   // ---------- killer watch (Keenable Monitors) ----------
 

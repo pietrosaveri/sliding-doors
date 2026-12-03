@@ -6,6 +6,7 @@ import { SkipStep, type StepContext } from "../jobs.js";
 import type { Startup, Store } from "../store.js";
 import { buildCurves, type TwinCurves } from "./curves.js";
 import { RevenueHistorian, type TwinRevenueHistory } from "./revenue-history.js";
+import { FactorScout, isMarketFavor, type Favor, type FavorVerdict, type NewFactor } from "./factors.js";
 import type { Llm } from "./llm.js";
 import { hasFallen, Scout, type Killer, type StartupBrief, type Twin, type TwinSnapshot, type WhyNowVerdict } from "./scout.js";
 
@@ -15,7 +16,7 @@ import { hasFallen, Scout, type Killer, type StartupBrief, type Twin, type TwinS
  * the `research` table (kind = step name) as soon as it has it, so a run that
  * stops halfway keeps what it paid for.
  */
-export const RESEARCH_STEPS = ["twins", "killers", "why_now", "history", "verified_revenue", "revenue_history", "curves", "twin_investors"] as const;
+export const RESEARCH_STEPS = ["twins", "killers", "why_now", "favors", "favors_now", "new_factors", "history", "verified_revenue", "revenue_history", "curves", "twin_investors"] as const;
 
 /** Twin name → its TrustMRR profile, or null when the twin isn't on TrustMRR. */
 export type TwinRevenue = Record<string, TrustMrrProfile | null>;
@@ -33,9 +34,11 @@ export interface ResearchDeps {
 
 export class ResearchPipeline {
   private readonly scout: Scout;
+  private readonly factors: FactorScout;
 
   constructor(private readonly deps: ResearchDeps) {
     this.scout = new Scout(deps.keenable, deps.llm);
+    this.factors = new FactorScout(deps.keenable, deps.llm);
   }
 
   /**
@@ -57,6 +60,19 @@ export class ResearchPipeline {
           break;
         case "why_now":
           await ctx.step(name, async () => (cachedUnlessForced("why_now"), this.whyNow(startup)), (r) => describeWithFailures(`${r.verdicts.length} verdicts`, r.failed));
+          break;
+        case "favors":
+          await ctx.step(name, async () => (cachedUnlessForced("favors"), this.favors(startup)), (r) => describeWithFailures(`${r.favors.length} favors`, r.failed));
+          break;
+        case "favors_now":
+          await ctx.step(name, async () => (cachedUnlessForced("favors_now"), this.favorsNow(startup)), (r) => describeWithFailures(`${r.verdicts.length} verdicts`, r.failed));
+          break;
+        case "new_factors":
+          await ctx.step(
+            name,
+            async () => (cachedUnlessForced("new_factors"), this.newFactors(startup)),
+            (f) => `${f.filter((x) => x.kind === "killer").length} new killers, ${f.filter((x) => x.kind === "favor").length} new favors`,
+          );
           break;
         case "history":
           // Not skipped as a whole: it resumes twin by twin.
@@ -120,6 +136,41 @@ export class ResearchPipeline {
     this.save(startup, "why_now", verdicts);
     this.deps.store.emit("why_now_ready", { verdicts: verdicts.map((v) => ({ twin: v.twin, category: v.category, verdict: v.verdict })) }, { startupId: startup.id });
     return { verdicts, failed };
+  }
+
+  /** What made each twin grow (dead ones too: they grew before they died). One twin failing doesn't lose the others. */
+  async favors(startup: Startup): Promise<{ favors: Favor[]; failed: string[] }> {
+    const twins = this.need<Twin[]>(startup, "twins");
+    const { ok, failed } = await settle(twins, (t) => t.name, (t) => this.factors.findFavors(t, brief(startup)));
+    const favors = ok.flat();
+    this.save(startup, "favors", favors);
+    this.deps.store.emit("favors_found", { count: favors.length }, { startupId: startup.id });
+    return { favors, failed };
+  }
+
+  /** Is each favor that was a market condition still available today? (`funding` and `team` were the twin's own.) */
+  async favorsNow(startup: Startup): Promise<{ verdicts: FavorVerdict[]; failed: string[] }> {
+    const favors = this.need<Favor[]>(startup, "favors").filter((f) => isMarketFavor(f.category));
+    const twins = this.deps.store.getResearch<Twin[]>(startup.id, "twins") ?? [];
+    // Without a stated date, "then" is the twin's second year.
+    const fallbackThen = (f: Favor) => {
+      const start = twins.find((t) => t.name === f.twin)?.startYear;
+      return start ? `${start + 1}-06-01` : `${new Date().getFullYear() - 3}-06-01`;
+    };
+    const { ok: verdicts, failed } = await settle(favors, (f) => `${f.twin} (${f.category})`, (f) => this.factors.favorNow(f, brief(startup), fallbackThen(f)));
+    this.save(startup, "favors_now", verdicts);
+    this.deps.store.emit("favors_now_ready", { verdicts: verdicts.map((v) => ({ twin: v.twin, category: v.category, verdict: v.verdict })) }, { startupId: startup.id });
+    return { verdicts, failed };
+  }
+
+  /** What today's market has that none of the twins faced: new killers and new favors. */
+  async newFactors(startup: Startup): Promise<NewFactor[]> {
+    const killers = this.deps.store.getResearch<Killer[]>(startup.id, "killers") ?? [];
+    const favors = this.deps.store.getResearch<Favor[]>(startup.id, "favors") ?? [];
+    const found = await this.factors.newFactors(brief(startup), { killers, favors });
+    this.save(startup, "new_factors", found);
+    this.deps.store.emit("new_factors_found", { killers: found.filter((f) => f.kind === "killer").length, favors: found.filter((f) => f.kind === "favor").length }, { startupId: startup.id });
+    return found;
   }
 
   /**

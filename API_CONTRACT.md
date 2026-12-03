@@ -170,6 +170,9 @@ StartupSummary & {
     curves: TwinCurves | null;          // as of the last research run (see /curves)
     verifiedRevenue: Record<string /* twin name */, TrustMrrProfile | null> | null; // null value = twin not on TrustMRR
     revenueHistory: Record<string /* twin name */, TwinRevenueHistory> | null;     // [planned, branch revenue-forecast] see "Research step revenue_history"
+    favors: Favor[] | null;             // [planned, branch revenue-forecast] what made each twin grow
+    favorsNow: FavorVerdict[] | null;   // [planned, branch revenue-forecast] is each market favor still available today
+    newFactors: NewFactor[] | null;     // [planned, branch revenue-forecast] new killers / favors in today's market
   };
   deals: Deal[];
   matches: Match[];                       // with investorName
@@ -197,7 +200,7 @@ For anonymous actors, research fields are also `null` when withheld by B02; this
 
 These single-step calls block until done, and each one recomputes its step. For the UI and scripts, prefer `research/run`.
 
-**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"history"|"verified_revenue"|"revenue_history"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
+**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"favors"|"favors_now"|"new_factors"|"history"|"verified_revenue"|"revenue_history"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
 
 **[live] `GET /jobs/:jobId`** → `Job` (`404` after a server restart: jobs live in memory, results don't)
 ```json
@@ -259,6 +262,39 @@ interface TwinRevenueHistory {
 - `ourRevenue` `{ month, revenue, currency }`: our gross revenue in our last completed month (`ourMonth − 1`); `rows[].theirRevenueAtSameMonth` `{ month, revenue, currency, source }`: the twin's verified revenue (TrustMRR, USD cents) in that same month of its life, or the latest month before it; `null` when there is none. Currencies are not converted: show both with their own symbol.
 - `priceGapPct`: our lowest launched price vs theirs at that month, in percent (`+` = we charge more); currencies aren't converted.
 - `closestTwin`: the twin with the smallest price gap; `null` when no prices compare.
+
+**[planned, branch `revenue-forecast`] Favors, favors now, new factors.** Research steps after `why_now`, same evidence rules as killers (a quote on a retrieved page, or dropped):
+```ts
+interface Favor { twin: string; category: "distribution_channel" | "willingness_to_pay" | "pricing" | "market_timing" | "regulation" | "weak_competition" | "technology" | "funding" | "team";
+                  explanation: string; helpedAround: string | null /* ISO date */; evidence: Evidence[] }  // up to 3 per twin, dead twins too
+interface FavorVerdict { twin: string; category: Favor["category"]; indicator: string; then: { asOf: string; evidence: Evidence[] }; now: { evidence: Evidence[] };
+                         verdict: "still_available" | "weaker" | "gone" | "unclear"; explanation: string; insufficientEvidence: boolean }  // market favors only
+interface NewFactor { kind: "killer" | "favor"; category: string; explanation: string; evidence: Evidence[] }  // from pages of the last 18 months, not in any twin's story
+```
+`funding` and `team` were the twin's own (shown, not checked or scored), like `team` and `ran_out_of_money` for killers. Events `favors_found { count }`, `favors_now_ready { verdicts }`, `new_factors_found { killers, favors }`.
+
+**[planned, branch `revenue-forecast`] `GET /startups/:id/forecast`** → our revenue over the next 12 months, **by analogy with the twins** (`agents/forecast.ts`). Pure computation, instant, no model call; founder or a matched investor (`403` otherwise); `409` before the `revenue_history` step. How it works:
+1. `ourLevel`: our CREEM-verified monthly revenue now (average of the last 3 full months, or this month's run rate in the first month); `null` before the first sale (no bands).
+2. Each twin with a revenue history is matched **by size**: the month its revenue was closest to ours, on the way up when possible. What it did over the next 12 months, applied to our level, is one future (`analogs[].path`); a twin that closed goes to zero (`closesAfter`).
+3. Each future is weighted by size fit × data quality (verified 1, reported 0.8, interpolated 0.5, launch ramp 0.3, flat average 0.15) × relevance today: each killer or favor of that twin that still holds ×1.5, gone ×0.5; each new killer adds 25% to the twins that failed, each new favor to those that survived. `reasons` says why, in plain words.
+4. `bands`: weighted 10th / 50th / 90th percentile and mean per month; `stillSelling`: weighted share of futures with revenue after 12 months.
+5. `validation`: each twin forecast from its own past with only the other twins, at real (verified or reported) months with a real month 12 later; `coverage` = share landing inside the 10–90% band, `medianAbsErrorPct` = median error of the 50% line. Factor verdicts are today's, so it isn't blind to hindsight.
+```json
+{ "horizonMonths": 12, "currency": "EUR", "fx": { "eurToUsd": 1.08, "note": "…" },
+  "ourLevel": 120000, "ourLevelBasis": "Average of the last 3 full months of CREEM-verified revenue",
+  "ours": [ { "month": "2026-11", "revenue": 120000 } ],
+  "bands": [ { "monthsAhead": 1, "month": "2027-01", "p10": 90000, "p50": 130000, "p90": 180000, "mean": 132000 } ],
+  "stillSelling": 0.72,
+  "analogs": [ { "twin": "Photo AI", "status": "alive", "weight": 0.41, "matchedMonth": "2023-02", "matchedRevenue": 118000, "sizeRatio": 1.02,
+                 "dataQuality": 0.74, "relevance": 1.5, "reasons": ["Distribution channel, which helped it, is still available"],
+                 "path": [125000, 140000], "closesAfter": null } ],
+  "skipped": [ { "twin": "GPTImage", "reason": "Not 12 months of history after a month near our size" } ],
+  "newFactors": { "killers": 1, "favors": 0 },
+  "validation": { "cases": 9, "inBand": 6, "coverage": 0.667, "medianAbsErrorPct": 38, "detail": [] },
+  "chart": { "twins": [ { "twin": "Photo AI", "status": "alive", "points": [ { "offset": 0, "month": "2023-02", "revenue": 118000, "trust": "reported" } ] } ] },
+  "notes": [] }
+```
+Chart: x = months from our "now" (`offset`; each twin's curve is shifted so its matched month is at 0), y = revenue in EUR; our past (`ours`) up to 0, the band from 1 to 12, the twins' curves through both. It supersedes `/projection`'s `scenarios` once merged.
 
 **[live] `GET /startups/:id/projection`** → where we could go, read against the twins' verified revenue (TrustMRR). Pure computation, instant; works before our first sale (`ourMonth: null`, no `following`). Founder, or a matched investor.
 ```json
@@ -517,6 +553,9 @@ The UI should ignore event types it doesn't know.
 | [live] `research_done` | `{ jobId, status: "done" \| "failed", error }` | startup | Refetch `/startups/:id` |
 | [live] `history_progress` | `{ twin, done, total, snapshots?, skipped?, error? }` | startup | Progress per twin |
 | [planned] `revenue_history_ready` (branch `revenue-forecast`) | `{ count, names }` | startup | Twins' revenue curves ready |
+| [planned] `favors_found` (branch `revenue-forecast`) | `{ count }` | startup | Green markers on the twins' tracks |
+| [planned] `favors_now_ready` (branch `revenue-forecast`) | `{ verdicts: { twin, category, verdict }[] }` | startup | Favor signals light up |
+| [planned] `new_factors_found` (branch `revenue-forecast`) | `{ killers, favors }` | startup | New signals along our track |
 | [live] `backtest_step` / `backtest_done` | same as `research_step` / `research_done` | — | Backtest progress |
 | [live] `real_deals_ready` | `{ fund, deals: number }` | investor | Departure board updates |
 | [live] `real_deals_failed` | `{ fund, error }` (generic error) | investor | Keep previous board; offer retry |
