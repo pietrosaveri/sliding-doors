@@ -1,0 +1,119 @@
+/*
+ * Positions are percentages of the ticket render (868 × 437): the blank face
+ * is x 5.2–70%, y 30.4–71.6%; the stub face x 77.4–94%, y 36.6–65.7%.
+ * Text scales with the ticket's width (container query units).
+ */
+.ticket-wrap {
+  display: grid;
+  gap: 10px;
+}
+.ticket {
+  position: relative;
+  container-type: inline-size;
+  aspect-ratio: 868 / 437;
+  background: url("/images/tickets/ticket.png") center / 100% 100% no-repeat;
+  color: #4a3428;
+}
+.ticket-invite {
+  background-image: url("/images/tickets/ticket_invite.png");
+}
+.ticket-face {
+  position: absolute;
+  left: 7%;
+  top: 34%;
+  width: 61%;
+  height: 36%;
+  display: grid;
+  align-content: center;
+  gap: 2.4cqw;
+  overflow: hidden;
+}
+.ticket-route {
+  display: flex;
+  align-items: flex-end;
+  gap: 2.5cqw;
+  font: 600 3cqw/1.1 var(--display);
+}
+.ticket-route span {
+  display: grid;
+  gap: 0.5cqw;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ticket-route i {
+  font-style: normal;
+  color: #b8a88a;
+}
+.ticket small {
+  font: 600 1.35cqw/1 var(--text);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #8a7a62;
+}
+.ticket-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.2cqw 2.8cqw;
+  font: 600 1.85cqw/1.2 var(--text);
+}
+.ticket-fields span {
+  display: grid;
+  gap: 0.6cqw;
+}
+.ticket-fields em {
+  font-style: normal;
+  font-weight: 400;
+  color: #8a7a62;
+}
+.ticket-stub {
+  position: absolute;
+  left: 78.5%;
+  top: 38%;
+  width: 14.5%;
+  height: 26%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.8cqw;
+  font: 600 2.6cqw/1 var(--display);
+  letter-spacing: 0.04em;
+}
+.ticket-stamp {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0.92;
+  mix-blend-mode: multiply;
+  animation: stamp-down 0.35s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+/* Stamps land on the right of the face, clear of the route, as a conductor would stamp it. */
+.stamp-boarded,
+.stamp-declined {
+  width: 19%;
+  right: 25%;
+  top: 46%;
+}
+.stamp-returned {
+  width: 22%;
+  right: 24%;
+  top: 52%;
+}
+.stamp-funded {
+  width: 17%;
+  right: 4%;
+  top: 60%;
+  animation-delay: 0.15s;
+}
+@keyframes stamp-down {
+  from {
+    opacity: 0;
+    transform: scale(1.4) rotate(-6deg);
+  }
+}
+.ticket-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
