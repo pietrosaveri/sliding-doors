@@ -99,6 +99,24 @@ Owns: `src/agents/watcher.ts`, `dealmaker.ts`, `matchmaker.ts`, `agent-desk.ts`,
 
 ---
 
+## Ticket model v2: both directions, plans, answer guarantee (T1–T7)
+
+The product decision is in [design/tickets.md](design/tickets.md): a ticket buys **an answer within 7 days**, not a yes; either side can send one; a "no" keeps the ticket spent and only silence gives it back; both sides choose Free, Pay as you go (credits) or a Season ticket (CREEM subscription); founders also earn tickets with verified revenue. Contract entries are marked [planned] T1–T6 in API_CONTRACT.md. Mostly Sebastiano's files; the actor rules are Matteo's.
+
+| Order | Item | What | Done when | Owner |
+|---|---|---|---|---|
+| 1 | **T1** · Ticket model v2 | `domain/ticket.ts`: `direction`, `paidWith`, `expiresAt`; status `declined`; stamp actions `invite`, `decline`; `by: "platform"` for timeouts. Existing rows (no `direction`) read as `investor_to_startup`. Keep `FARES`, add `FARES.ticket` (= intro) | Unit tests for every transition in design/tickets.md (requested → boarded / declined / returned; invest after boarded only); old tickets still load | Sebastiano |
+| 2 | **T2** · A "no" is an answer | `intro/respond` with `accept: false` → `decline` stamp, status `declined`, **no** credit refund; 30-day cooldown per pair after a decline (`409`) | Decline leaves the wallet unchanged (unit + one live credits check); a second ticket within 30 days answers `409` | Sebastiano |
+| 3 | **T3** · Answer guarantee | Sweep in the poll loop (`index.ts`): `requested` tickets past `expiresAt` → `return` stamp by `platform`, status `returned`, refund in what paid for it (earned ticket / allowance slot / credits via `creditAccount`, idempotency key = ticket id). `TICKET_TTL_HOURS` (default 168). `POST /demo/expire-tickets` for the stage. Event `ticket_returned` | Expired ticket refunded exactly once even if the sweep runs twice or crashes halfway (B01-style resume); answered tickets never expire | Sebastiano |
+| 4 | **T4** · Startup invites an investor | New route file `routes/tickets.ts`: `POST /startups/:id/invite`, `POST /investors/:id/invite/respond`, `GET /startups/:id/tickets`. Same checks both ways: the startup's verified traction matches the investor's thesis, one open ticket per pair (`409` with the open ticket), cooldown | Tests: invite → accept → matched; invite → decline; invite when a ticket is open; invite from a non-matching startup | Sebastiano (logic), **Matteo** (actor rules: founder-only invite, investor-only respond; the investor sees the startup's name from the invite on: a redaction exception in B02) |
+| 5 | **T5** · Plans and allowances | `domain/plans.ts` (the table in design/tickets.md); two subscription products on the platform store (`ensurePlatformStore`: Season ticket founder €29/month, investor €149/month); `POST /startups|investors/:id/plan/checkout`; plan from the platform webhook (`subscription.active`/`paid` → season until period end; `canceled`/`expired` → free); monthly allowance counted from tickets with `paidWith: "allowance"`; `GET /plans`; wallets add `plan` and `allowance`. Optional: free investors get `threshold_crossed` 24 h late | Live: buy a season ticket with the test card, plan flips to `season`, allowance 20; cancel → `free`. Allowance resets on the 1st | Sebastiano |
+| 6 | **T6** · Founder wallet and earned tickets | Credits for startups (same pack, `POST /startups/:id/credits/checkout`, `GET /startups/:id/wallet`); earned tickets: +1 the first time verified MRR crosses €1k, €5k, €10k, then every €10k (in the watcher, after traction refresh), event `tickets_earned`. Payment order for any ticket: earned → allowance → credits, else `402` | Unit: milestones granted once each, also on redelivered sales; payment order respected; `402` when empty | Sebastiano |
+| 7 | **T7** · Contract and plan | Flip each [planned] entry to [live] as it lands; update PLAN.md F15/F22 and the demo checklist ("investors have credits" → "both sides have tickets") | Contract matches the code | Whoever lands each item |
+
+For the stage: set `TICKET_TTL_HOURS` low (or call `/demo/expire-tickets`) to show RETURNED live.
+
+---
+
 ## Together, at the end
 
 - **B08** (UI wiring) belongs to the UI team; our part is that every endpoint they need is live and in the contract. Check with them after lunch.

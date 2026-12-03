@@ -104,6 +104,11 @@ interface Match { investorId: string; startupId: string; matches: boolean; check
 
 interface TicketStamp { action: "intro" | "accept" | "return" | "invest"; by: "investor" | "startup"; credits: number; amount: number; ref: string | null; at: number }
 interface Ticket { id: string; investorId: string; startupId: string; status: "requested" | "boarded" | "returned"; stamps: TicketStamp[]; value: { credits: number; invested: number } }
+// [planned] T1 (Sebastiano), ticket model v2 (design/tickets.md). Additive: existing fields keep their meaning.
+//   TicketStamp.action adds "invite" (startup sends) and "decline"; by adds "platform" (for "return" on timeout).
+//   Ticket.status adds "declined". "returned" now means only "no answer within the TTL".
+//   Ticket adds: direction: "investor_to_startup" | "startup_to_investor"; paidWith: "earned" | "allowance" | "credits" | null;
+//                expiresAt: number | null /* ms; null once answered */.
 
 interface DealTerms { amount: number; sharePct: number; capMultiple: number }  // amount in cents, sharePct a whole number 1–50, cap 1–3×
 interface Repayment { cap: number; repaid: number; remaining: number; progress: number /* 0–1 */; capReached: boolean }
@@ -260,8 +265,34 @@ Secrets are never returned. `signals` keeps the newest 200 observations; `error`
 **[live] `POST /investors/:id/intro`** body `{ startupId }` → `{ match: Match; ticket: Ticket | null }`. Charges the **10-credit** intro fare and issues the ticket (`requested`). `402` without credits. `409` when the startup doesn't match the thesis or has no verified traction yet. Asking twice charges once · event `intro_requested`
 
 **[live] `POST /startups/:id/intro/respond`** body `{ investorId, accept: boolean }` → `{ match: Match; ticket: Ticket | null }`. `accept: true` → ticket `boarded`, name revealed · event `matched`. `false` → ticket `returned`, fare refunded · event `intro_declined`
+[planned] T2 (Sebastiano): `accept: false` → ticket `declined` with a `decline` stamp, **no refund** (a "no" is an answer); `intro_declined` payload becomes `{ refundedCredits: 0, direction }`. The same investor can't send this startup another ticket for 30 days (`409`).
+[planned] T5/T6: the intro is paid in this order: earned tickets (founders only), the plan's monthly allowance, then credits; the ticket records it in `paidWith`. `402` when none is left.
 
 **[live] `GET /investors/:id/tickets`** → `(Ticket & { codename: string })[]`
+
+**[planned] Ticket model v2: both directions, plans, answer guarantee** (design/tickets.md; tasks T1–T6 in BACKEND_TASKS.md). Until these are live, the UI mocks them with the shapes below.
+
+- **[planned] `POST /startups/:id/invite`** (founder; T4) body `{ investorId }` → `{ match: Match; ticket: Ticket }`. The startup invites an investor on board: a ticket with `direction: "startup_to_investor"`, an `invite` stamp by the startup, status `requested`, `expiresAt` = now + TTL. `409` when the startup's verified traction doesn't match the investor's thesis, when a ticket between them is already open (the body then carries `{ ticket }` so the UI can show it), or within 30 days of a decline. `402` without earned tickets, allowance or credits · event `invite_sent` (refs startup + investor). The startup's **name is visible** to that investor from now on (it chose to reach out).
+- **[planned] `POST /investors/:id/invite/respond`** (investor; T4) body `{ startupId, accept: boolean }` → `{ match: Match; ticket: Ticket }`. `true` → `accept` stamp by the investor, ticket `boarded`, match `matched` · event `matched`. `false` → `decline` stamp, ticket `declined`, no refund · event `invite_declined` `{ direction }`.
+- **[planned] Answer guarantee** (T3): a `requested` ticket not answered by `expiresAt` (TTL `TICKET_TTL_HOURS`, default 168 = 7 days) gets a `return` stamp by `"platform"`, status `returned`, and the sender gets back exactly what paid for it (earned ticket, allowance or credits; credits refunded once, idempotent on the ticket id) · event `ticket_returned` `{ ticketId, direction, paidWith }`. **[planned] `POST /demo/expire-tickets`** returns every open ticket now, for the stage.
+- **[planned] `GET /startups/:id/tickets`** (founder; T4) → `(Ticket & { investorName: string })[]`, both directions.
+- **[planned] Wallets** (T5/T6). `GET /investors/:id/wallet` keeps its current fields and adds plan and allowance; `GET /startups/:id/wallet` is new with the same shape:
+```json
+{ "plan": "free", "credits": 90, "earned": 1,
+  "allowance": { "included": 2, "used": 1, "resetsAt": 1767225600000 },
+  "fares": { "intro": 10, "ticket": 10, "agentQuery": 1 }, "perPack": 100, "ticketTtlHours": 168 }
+```
+  `plan`: `free | season`. `credits`: `null` before the first pack. `earned`: founders only (always `0` for investors). `fares.intro` stays for compatibility (= `fares.ticket`).
+- **[planned] `POST /startups/:id/credits/checkout`** (T6) → `{ checkoutUrl }`: the same €49 / 100-credit pack as investors · event `credits_granted` (refs startup).
+- **[planned] `GET /plans`** (T5) → the plans table, for the pricing panel:
+```json
+[ { "side": "founder", "plan": "free", "price": 0, "ticketsPerMonth": 2, "features": ["Twins summary"] },
+  { "side": "founder", "plan": "season", "price": 2900, "ticketsPerMonth": 5, "features": ["Full twins research", "Earned tickets"] },
+  { "side": "investor", "plan": "free", "price": 0, "ticketsPerMonth": 2, "features": ["Alerts 24 h later"] },
+  { "side": "investor", "plan": "season", "price": 14900, "ticketsPerMonth": 20, "features": ["Instant alerts", "Agent API"] } ]
+```
+- **[planned] `POST /startups/:id/plan/checkout`** and **`POST /investors/:id/plan/checkout`** (T5) body `{ plan: "season" }` → `{ checkoutUrl }`: a CREEM subscription on our platform store. When CREEM confirms it (`subscription.active` / `subscription.paid`), the plan becomes `season` until the period ends; `subscription.canceled` / `expired` → `free` · event `plan_changed` `{ plan }`.
+- **[planned] Earned tickets** (T6): each time a startup's verified MRR first crosses €1k, €5k, €10k, then every further €10k, it earns one ticket · event `tickets_earned` `{ earned, milestone }`.
 
 **[live] `GET /investors/:id/real-deals?fund=<name>`** → served from cache, instant. **UI migration:** this now returns the agreed object below, replacing the former array; GET never starts SELECT. `fund` defaults to the investor's name (a query override reads that fund's cache only).
 ```json
@@ -400,6 +431,11 @@ The UI should ignore event types it doesn't know.
 | [live] `demo_reset` | `{ deletedSplits }` | startup | Reload state |
 | [live] `demo_sale_failed` | `{ productId, checkoutUrl, error, browserMissing }` | startup | Toast with the error; offer paying `checkoutUrl` by hand |
 | [live] `credits_granted` | `{ credits }` | investor | Wallet updates |
+| [planned] `invite_sent` (T4) | `{ ticketId, startupName }` | startup + investor | A pale-blue ticket slides to the investor |
+| [planned] `invite_declined` (T4) | `{ direction }` | startup + investor | DECLINED stamp |
+| [planned] `ticket_returned` (T3) | `{ ticketId, direction, paidWith }` | startup + investor | RETURNED stamp, the ticket flies back |
+| [planned] `plan_changed` (T5) | `{ plan }` | startup or investor | Season-ticket badge |
+| [planned] `tickets_earned` (T6) | `{ earned, milestone }` | startup | A ticket prints out of the ticket office |
 | [live] `agent_query` | `{ results, credits }` | investor | — |
 | [live] `twins_found` | `{ count, names }` | startup | Ghost trains appear |
 | [live] `killers_found` | `{ count }` | startup | Signs on dead tracks |
