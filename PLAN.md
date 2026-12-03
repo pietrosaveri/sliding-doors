@@ -1,8 +1,10 @@
-# Arctic Express: build plan (name TBD)
+# Sliding Doors: build plan
 
 > Startups learn how to sell from the startups that came before them, and get funded by their own sales.
 > Every endpoint below was checked on 2 Dec 2026 against the CREEM and Keenable OpenAPI specs.
 > **Verify on the day** marks what the docs don't settle.
+
+**Current status — 3 Dec 2026:** the team reports that `.env` now contains the CREEM, Keenable and Claude credentials. Live verification with these credentials is still pending. The demo startup has **not been chosen**; Seizury is an existing example, not the selected dataset. The repository review passed 27 offline tests, backend/frontend type checks and the frontend build, but also reproduced defects not covered by those tests. Track the remaining work in [§9 · Backend readiness backlog](#9-backend-readiness-backlog); earlier API checks and completed markers do not close these tasks.
 
 ---
 
@@ -183,4 +185,52 @@ Rules: must be **digital** (CREEM sells no physical goods), not on CREEM's prohi
 | **AI writing assistant** | 2021–23 gold rush, many dead clones and a few survivors; Gen-AI on CREEM must use Customer Credits, so it shows that feature too | Jasper's decline, Copy.ai's pivot, many small clones (**verify**) | Wrapper with no moat; price crash when the model makers launched their own apps |
 | **Habit / productivity app** | Classic indie-hacker category; many with public verified revenue on TrustMRR | Use TrustMRR's API to pick twins with real curves | Free competitors, low willingness to pay |
 
-**Recommendation:** use Seizury for the hook ("we lived this"), and **Seizury's diary app** as the demo store if the team is comfortable showing it. On stage, say only *what* Seizury does, never *how*. If the diary app feels too close to the real company, use **virtual office**: the ghosts are well known and the causes are easy to explain in 10 seconds.
+**Decision pending:** the team will choose the demo startup and announce it before real-data collection starts. The candidates above, the Seizury seed script and the story in §5 are examples to adapt after that decision.
+
+---
+
+## 9. Backend readiness backlog
+
+Review date: **3 Dec 2026**. All unchecked items below are open. Check an item only after its acceptance criteria are met; code being present or an older live check is not sufficient. No application fixes were made during this review.
+
+Priority: **P0** = correctness/privacy fixes before a shared demo; **P1** = integration, data and demo readiness; **P2** = remaining planned capabilities, to prioritise with the team.
+
+### P0 · Reproduced defects
+
+- [ ] **B01 · Recover partially processed CREEM events** — F10–F11, F19–F23. `server/src/agents/watcher.ts` marks an event processed and records its payment before split handling and traction refresh finish. Reproduction: make the stats request fail once after a sale, then redeliver the same event; stats is called only once and traction remains missing. The platform credit path also marks events processed before granting credits (`server/src/agents/agent-desk.ts`, `server/src/http/app.ts`); audit and cover that path too.
+  - **Done when:** processing progress is durable and failed steps can resume without duplicating sales, payout accounting or credit grants. Cover temporary stats failure, split deletion failure at the cap, credit grant failure, duplicate event delivery and checkout/subscription events for the same transaction. Marking only the event later is insufficient if the recorded payment still prevents recovery.
+
+- [ ] **B02 · Enforce anonymous profiles and double consent at the API boundary** — F15. `GET /api/startups` returns real startup names without authentication; startup detail and the event feed also expose identifying information. Hiding the name only in the investor feed does not enforce anonymity.
+  - **Done when:** caller identity and permissions distinguish founders from investors; investor responses and events reveal identifying details only after the relevant accepted intro. Verify lists, detail, feeds, event history and SSE, plus protection of founder-only actions. A founder must still be able to access their own startup.
+
+- [ ] **B03 · Require evidence for Why-now conclusions** — F5. `server/src/agents/scout.ts` filters invalid quotes but retains the verdict and explanation even if all evidence is removed. Reproduction: empty search results and an LLM response of `gone` produce `gone` with no evidence on either side.
+  - **Done when:** a supported comparison requires grounded evidence from both THEN and NOW; otherwise return an explicit insufficient-evidence/`unclear` result and do not retain an unsupported positive conclusion. Add regression coverage for empty results, invented quotes and one-sided evidence.
+
+- [ ] **B04 · Do not treat unknown risk as low risk** — F5, F19. `riskFromWhyNow` in `server/src/http/app.ts` returns `low` when all verdicts are `unclear`, because none is `still_alive`.
+  - **Done when:** missing or inconclusive evidence follows an explicit conservative policy rather than implying low risk. Cover all-unclear verdicts and mixtures of supported and unsupported results, including the terms proposed from them.
+
+- [ ] **B05 · Preserve the agreed syndicate percentage** — F19–F20. `splitRecipients` in `server/src/domain/deal.ts` raises every recipient to at least 1%, silently increasing the total share. Reproduction: a 6% deal with nine equally weighted investors produces a 9% investor split.
+  - **Done when:** allocations preserve the agreed investor total within the provider's precision, with any platform cut shown separately; reject infeasible allocations with an actionable validation error rather than changing the agreement. Cover small/unequal weights, rounding, duplicate recipients and the recipient limit.
+
+### P1 · Integration, data and demo readiness
+
+- [ ] **B06 · Verify the configured sponsor and model integrations live.** Credentials are now configured by the team; current live results are not yet established. Existing tests are in `server/test/live/`. Also exercise real Claude reasoning, which the scripted offline LLM does not verify.
+  - **Done when:** record dated outcomes for CREEM products/checkouts, signed event delivery, traction, credit purchase/debit/refund, split creation/removal; Keenable search, point-in-time search, Time Machine, SELECT and Monitors; and Claude structured research output. Record unavailable features or required access explicitly. Use test payments and do not record credentials in results.
+
+- [ ] **B07 · Make demo preparation work for the chosen startup and include Keenable research** — F1–F8, F13, F16. `server/scripts/seed-demo.ts` currently hardcodes Seizury, hand-written pricing and example investors; it creates CREEM test activity but does not populate twins, killers, Why now, history or twin investors. `web/src/dev/sample-research.json` is explicitly fictional development data.
+  - **Done when:** after the team chooses the startup, a repeatable preparation flow accepts its brief, runs the research steps in order, caches grounded results in the database, prepares pricing/products and starts relevant monitors. Re-running can resume without duplicating stores/products or losing good results. Demonstrate using real research with `?fixture=1` disabled; keep fictional and test data clearly labelled. Do not start case-specific collection before the team's decision.
+
+- [ ] **B08 · Connect the remaining demo actions to the interface** — F1–F8, F13, F22–F23. Several research/launch endpoints exist without corresponding UI actions; wallet, credit-pack purchase and ticket management are not fully exposed.
+  - **Done when:** the team can run the selected demo path, see progress/errors for long research calls, buy credits, request/answer an intro and inspect its ticket without manually editing database records. Agree which preparation steps run before the presentation and which actions run live.
+
+- [ ] **B09 · Distinguish split setup, estimated payouts and capital actually received** — F19–F21. Opening a deal creates a split and stamps the proposed investment amount on tickets; it does not transfer or verify the initial investor capital. Payout amounts are computed estimates, not payout confirmations retrieved from CREEM.
+  - **Done when:** explicitly choose and document how the initial investment happens (outside the platform or through an implemented flow), and represent its status truthfully. Label computed distributions as estimates in API/UI and demo wording. Test that an opened split alone is not presented as verified receipt of capital.
+
+- [ ] **B10 · Rehearse the complete flow with the final dataset.**
+  - **Done when:** cached grounded research → launch → real test sale → refreshed traction → investor threshold → paid intro → acceptance or refund → syndicate split → next test sale → estimated distributions → split removal at the cap all work together. Include a retry after a transient failure and reconnect the live event stream. Record the result and any remaining limitations before calling the demo ready.
+
+### P2 · Planned features still missing
+
+- [ ] **B11 · Historical growth curves and startup-vs-twin comparison** — F3, F12. Historical page snapshots exist, but proxy curves, per-point trust levels and month-zero comparison are not implemented. **Done when:** sourced curves and an aligned comparison are available through the API and used by the interface; estimates are distinguishable from verified revenue.
+- [ ] **B12 · Historical backtest** — F6. **Done when:** a reproducible past-date run restricts its inputs to information available at that date and shows later outcomes separately, with sources and explicit limitations.
+- [ ] **B13 · New-fund alerts** — F18. Killer monitors exist; a new-fund discovery/matching flow does not. **Done when:** relevant monitor results produce deduplicated, sourced fund alerts for matching startups and reach the interface.
