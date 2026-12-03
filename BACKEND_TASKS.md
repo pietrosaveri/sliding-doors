@@ -67,7 +67,11 @@ Owns: `src/agents/scout.ts`, `launcher.ts`, `llm.ts`, `src/clients/keenable.ts`,
 | — | **B06** (SELECT + Monitors part) | Live checks, dated, in PLAN.md | |
 | — | Precompute for the demo | After the decision: run X4 for the 3 investors and X5 for the startup | |
 
-Owns: `src/http/auth.ts`, `src/clients/keenable-select.ts`, `src/agents/monitors.ts`, new `src/agents/funds.ts`, `src/http/routes/market.ts`; the redaction changes in existing `app.ts` routes.
+Owns: `src/http/auth.ts`, `src/clients/keenable-select.ts`, `src/agents/monitors.ts`, `src/agents/market.ts`, `src/agents/funds.ts`, `src/http/routes/market.ts`; the redaction changes in existing `app.ts` routes.
+
+**Matteo implementation status (3 Dec):**
+
+- **B02 backend implemented**, including compatibility with the pulled `e4367ca` research/launch refactor and privacy guards on research jobs, curves and comparisons. Missing actors still retain legacy access until the UI switches to `X-Actor` / SSE `?actor=`; then enable `REQUIRE_ACTOR=true` and complete the shared check before closing B02.
 
 ---
 

@@ -27,17 +27,27 @@ Marks are plain text: no emojis in this file (or anywhere in the repo).
 | Status | Meaning | UI should |
 |---|---|---|
 | 400 | Invalid body (`issues` lists Zod errors) | Show the message |
-| 401 | Bad/missing agent token | — |
+| 401 | Bad/missing agent token; malformed/unknown actor; missing actor when `REQUIRE_ACTOR=true` | Send the selected actor (or the agent's bearer token) |
+| 403 | Actor cannot access this resource or perform this action | Keep the action on the owning founder/investor's view |
 | 402 | Not enough credits | Offer "Buy credits" (`POST /investors/:id/credits/checkout`) |
 | 404 | Unknown startup/investor | — |
 | 409 | A step must run first (e.g. "Run the twins step first", "Refresh traction first", investor not matched) | Show the message |
 | 503 | Claude or Keenable key not configured (`needs: "keenable"` when it's Keenable) | Fall back to cached/fixture data |
 | 202 | Accepted, runs in the background; results arrive as events | Show progress from the event stream |
 
-**[planned] Who is calling (B02, Matteo).** Every request sends `X-Actor: founder:<startupId>` or `X-Actor: investor:<investorId>`. SSE can't send headers, so use `?actor=` there. It's demo-grade identity (the UI picks the role in its role switcher), no passwords. Once live:
-- An investor sees a startup's `name`, `oneLiner` and `creemStoreId` **only after a match**. Until then `GET /startups`, `GET /startups/:id`, the feed, `GET /events` and SSE give `name: null`, `oneLiner: null` and the `codename`, and event payloads drop names (`startupName`, `investorName`).
-- Founder-only actions answer `403` for anyone but that startup's founder: `intro/respond`, `launch*`, `research/*`, `deals`, `offer`, `watch`.
-- No header = today's behaviour until the UI sends it. After the switch-over (announced in chat), no header = `401`.
+**Who is calling (B02, Matteo): backend implemented; UI switch pending.** Send `X-Actor: founder:<startupId>` or `X-Actor: investor:<investorId>`. Native EventSource can't send headers, so use `/events/stream?actor=<URL-encoded actor>` there. The referenced startup/investor must exist. This is demo-grade identity selected by the role switcher, **not authentication**: someone who knows another ID can impersonate that role.
+
+- An unmatched investor gets `name: null`, `oneLiner: null`, `creemStoreId: null` and the `codename` in startup lists/detail. The feed keeps its existing `AnonymousProfile` shape (`name` omitted until matched). Each investor's accepted match is checked independently; another investor's match grants no visibility.
+- Anonymous startup detail keeps traction but sets every research field to `null` (research text, pricing and checkout links can reveal identity). It returns only the calling investor's matches/tickets and no deals. After matching, research is visible, but matches, tickets and deal recipients remain limited to that investor; deals are returned only when they participate. A founder sees their own full detail; other startups remain anonymous to them.
+- All non-read actions under `/startups/:id/*` require that startup's founder (`403` otherwise), including intro responses, launch, research, offer, deals/reset/verify, watch, traction refresh and checkout creation. Private `/investors/:id/*` resources/actions require that investor; `GET /investors/:id/real-deals` is the public market-intelligence exception for either role.
+- Event history and SSE share one visibility policy. Investor-scoped events go only to that investor and, when startup-scoped, that startup's founder. Unmatched startup event payloads use an allowlist: names, pricing/checkout text, URLs and unknown payload fields are withheld. Unknown anonymous event types have `{}` payloads. Matched investors see only their own entries in `deal_opened.recipients` / `split_payout.payouts`. Global backtest events expose only `jobId`, `step` and `status` (no error/detail text); other unknown global events are withheld. Identity visibility is rechecked at delivery, including on an already-open stream.
+- **Compatibility:** without `REQUIRE_ACTOR=true`, requests with no actor retain the legacy full-access behaviour, as agreed for the UI transition. An explicit malformed or unknown actor always returns `401`; an actor never falls back to legacy access. **This mode does not enforce privacy against callers that omit the header.** After the UI sends actors, set `REQUIRE_ACTOR=true` in the server environment and restart; missing actor then returns `401`. `createApp({ requireActor: true })` provides the same strict mode for tests.
+- Health, `POST /startups` and `POST /investors` onboarding are actor-exempt (new IDs do not yet exist). Webhooks retain their signature checks; `/agent/*` retains bearer authentication. CORS preflight needs no actor. `?actor=` is accepted only on SSE; conflicting header/query identities or repeated actor query parameters return `400`.
+- Actor responses use `Cache-Control: no-store`; do not share cached founder responses with investor views. Both event endpoints accept a nonnegative safe-integer cursor; malformed cursors return `400`. Replay and live delivery apply the same policy and reconnect supports `Last-Event-ID`.
+
+**For new backend routes:** middleware automatically guards startup mutations and investor resources. Use `actorFor`, `requireFounder`, `requireInvestor` and `canSeeStartup` from `src/http/auth.ts` when adding other resource paths or startup-specific GETs (including jobs, curves, compare, watch and market research). Return only explicitly safe fields before a match; do not expose raw cached research. Global demo/admin mutations need a separate explicit permission policy. Add projections for new event types here and in `eventFor`; do not bypass it by writing raw SSE events.
+
+**Research refactor checked:** the shared middleware also guards startup `curves`, `compare`, `watch` (including fund-watch) and `twin-investors` GETs: owning founder or matched investor, otherwise `403`. Research job detail is founder-only for the job's startup. Starting a paid backtest requires a founder actor; backtest jobs are founder-only. Backtests are public known-company examples: their cached cases/results are shared, so do not submit a confidential startup brief there.
 
 **Slow endpoints.** Research POSTs call Claude and Keenable and take from 10 s to minutes. The UI should **never call research POSTs during the demo**: read cached research from `GET /startups/:id`. Live demo moments go through the event stream.
 
@@ -106,8 +116,8 @@ interface Deal {
   estimated?: true; // [planned] B09 (Sebastiano): `received` and `repayment` are computed by us, CREEM doesn't confirm payouts. Show "estimated"
 }
 
-interface StartupSummary { id: string; name: string; codename: string; oneLiner: string; sector: string; country: string; creemStoreId: string }
-// [planned] B02: for an investor who hasn't matched, name / oneLiner / creemStoreId are null. Always render `codename` when name is null.
+interface StartupSummary { id: string; name: string | null; codename: string; oneLiner: string | null; sector: string; country: string; creemStoreId: string | null }
+// B02: identity fields are null before this actor's match (except for the owning founder). Render `codename` when name is null.
 interface Investor { id: string; name: string; creemStoreId: string; thesis: Thesis }
 interface AnonymousProfile { startupId: string; codename: string; sector: string; country: string; traction: Traction | null; verified: true; name?: string /* only once matched */ }
 ```
@@ -144,6 +154,7 @@ StartupSummary & {
 }
 ```
 `null` means "this step hasn't run yet".
+For anonymous actors, research fields are also `null` when withheld by B02; this does not mean research should be regenerated. The shape above is the owning founder's full view; other actors receive the filtered view described under **Who is calling**.
 
 **[live] `POST /startups`** body `{ name, oneLiner, sector, country, creemApiKey?, creemStoreId? }` → `201 StartupSummary`. Without a key, a CREEM sandbox store is created.
 
@@ -394,6 +405,7 @@ The UI should ignore event types it doesn't know.
 
 The UI's types are slightly behind the server. Add these fields (they're already returned):
 
+- B02: `StartupSummary.name`, `oneLiner` and `creemStoreId` are nullable for actor-aware requests; send `X-Actor` on API requests and URL-encoded `?actor=` on SSE before enabling `REQUIRE_ACTOR=true`.
 - `StartupDetail.tickets: Ticket[]`
 - `StartupDetail.research.twinInvestors: TwinInvestorRow[] | null`
 - `FeedItem.ticket: Ticket | null`

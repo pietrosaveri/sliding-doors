@@ -24,6 +24,7 @@ import { JobRunner } from "../jobs.js";
 import { HttpError, requireResearch, requireSelect, requireStartup } from "./helpers.js";
 import { registerResearchRoutes } from "./routes/research.js";
 import { claudeConductorFromEnv, registerVoiceRoutes } from "./routes/voice.js";
+import { ActorError, actorFor, actorMiddleware, anonymousStartup, canSeeStartup, eventFor, eventsFor } from "./auth.js";
 
 export interface AppDeps {
   store: Store;
@@ -42,6 +43,8 @@ export interface AppDeps {
   agentDesk?: AgentDesk | null;
   platformWebhookSecret?: string | null;
   newSandbox?: () => Promise<Sandbox>;
+  /** Enable once the UI sends X-Actor. Defaults to REQUIRE_ACTOR=true in the environment. */
+  requireActor?: boolean;
 }
 
 export function createApp(deps: AppDeps) {
@@ -54,8 +57,10 @@ export function createApp(deps: AppDeps) {
 
   const app = new Hono();
   app.use("/api/*", cors());
+  app.use("/api/*", actorMiddleware(store, deps.requireActor ?? (process.env.REQUIRE_ACTOR === "true"), jobs));
 
   app.onError((err, c) => {
+    if (err instanceof ActorError) return c.json({ error: err.message }, err.status);
     if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
     if (err instanceof MissingResearchError) return c.json({ error: err.message }, 409);
     if (err instanceof z.ZodError) return c.json({ error: "Invalid request", issues: err.issues }, 400);
@@ -88,11 +93,14 @@ export function createApp(deps: AppDeps) {
     return c.json(publicStartup(store.getStartup(startup.id)!), 201);
   });
 
-  app.get("/api/startups", (c) => c.json(store.listStartups().map(publicStartup)));
+  app.get("/api/startups", (c) => c.json(store.listStartups().map((startup) => {
+    const summary = publicStartup(startup);
+    return canSeeStartup(store, actorFor(c), startup.id) ? summary : anonymousStartup(summary);
+  })));
 
   app.get("/api/startups/:id", (c) => {
     const startup = requireStartup(store, c.req.param("id"));
-    return c.json({
+    const detail = {
       ...publicStartup(startup),
       traction: store.getTraction(startup.id),
       research: {
@@ -108,6 +116,18 @@ export function createApp(deps: AppDeps) {
       deals: store.listDeals(startup.id).map((d) => dealmaker.summary(d)),
       matches: store.listMatchesForStartup(startup.id).map((m) => ({ ...m, investorName: store.getInvestor(m.investorId)?.name })),
       tickets: store.listTicketsForStartup(startup.id).map((t) => ({ ...t, value: ticketValue(t.stamps) })),
+    };
+    const actor = actorFor(c);
+    if (!actor || (actor.role === "founder" && actor.id === startup.id)) return c.json(detail);
+    const visible = canSeeStartup(store, actor, startup.id);
+    return c.json({
+      ...(visible ? detail : anonymousStartup(detail)),
+      // Research, pricing descriptions and checkout URLs can identify the startup.
+      research: visible ? detail.research : Object.fromEntries(Object.keys(detail.research).map((key) => [key, null])),
+      matches: actor.role === "investor" ? detail.matches.filter((m) => m.investorId === actor.id).map(({ investorName: _name, ...m }) => m) : [],
+      tickets: actor.role === "investor" ? detail.tickets.filter((t) => t.investorId === actor.id) : [],
+      deals: visible && actor.role === "investor" ? detail.deals.filter((d) => d.recipients.some((r) => r.investorId === actor.id))
+        .map((d) => ({ ...d, recipients: d.recipients.filter((r) => r.investorId === actor.id) })) : [],
     });
   });
 
@@ -295,22 +315,49 @@ export function createApp(deps: AppDeps) {
     return ok ? c.json({ ok: true }) : c.json({ error: "Bad signature" }, 401);
   });
 
-  app.get("/api/events", (c) => c.json(store.listEvents(Number(c.req.query("after") ?? 0))));
+  app.get("/api/events", (c) => c.json(eventsFor(store, actorFor(c), eventCursor(c.req.query("after")))));
 
-  app.get("/api/events/stream", (c) =>
-    streamSSE(c, async (stream) => {
-      const send = (e: AppEvent) => stream.writeSSE({ id: String(e.id), event: e.type, data: JSON.stringify(e) });
+  app.get("/api/events/stream", (c) => {
+    const after = eventCursor(c.req.header("last-event-id") ?? c.req.query("after"));
+    return streamSSE(c, async (stream) => {
+      const actor = actorFor(c);
+      const send = async (e: AppEvent) => {
+        const projected = eventFor(store, actor, e);
+        if (projected) await stream.writeSSE({ id: String(e.id), event: e.type, data: JSON.stringify(projected) });
+      };
       // Replays history after ?after= (first connect) or Last-Event-ID (reconnect).
-      const after = Number(c.req.header("last-event-id") ?? c.req.query("after") ?? 0);
-      for (const e of store.listEvents(after)) await send(e);
-      const listener = (e: AppEvent) => void send(e);
+      let replaying = true;
+      const pending: AppEvent[] = [];
+      const listener = (e: AppEvent) => {
+        if (replaying) pending.push(e);
+        else void send(e).catch(() => { /* Connection closed while writing. */ });
+      };
       store.feed.on("event", listener);
       stream.onAbort(() => {
         store.feed.off("event", listener);
       });
-      while (!stream.aborted) await stream.sleep(15000);
-    }),
-  );
+      try {
+        // Subscribe first so a sale during replay is queued, never lost.
+        // The snapshot is synchronous; events queued while it is written are
+        // strictly newer. Include every page, even when some events are private.
+        for (const e of eventsFor(store, actor, after, Number.MAX_SAFE_INTEGER)) {
+          if (stream.aborted) return;
+          await send(e);
+        }
+        for (const e of pending) {
+          if (stream.aborted) return;
+          await send(e);
+        }
+        replaying = false;
+        while (!stream.aborted) {
+          await stream.write(": heartbeat\n\n");
+          await stream.sleep(15000);
+        }
+      } finally {
+        store.feed.off("event", listener);
+      }
+    });
+  });
 
   return { app, watcher, matchmaker, dealmaker, jobs };
 }
@@ -345,6 +392,12 @@ const DealInput = z.object({
 });
 
 // ---------- helpers ----------
+
+function eventCursor(value: string | undefined): number {
+  if (value === undefined) return 0;
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw new HttpError(400, "Invalid event cursor");
+  return Number(value);
+}
 
 function requireDesk(desk: AgentDesk | null | undefined): AgentDesk {
   if (!desk) throw new HttpError(503, "The agent desk isn't set up");
