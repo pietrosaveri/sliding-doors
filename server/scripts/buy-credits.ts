@@ -28,7 +28,7 @@ export async function buyCreditsForAll(api: string): Promise<void> {
     for (let i = 0; i < 20; i++) {
       await new Promise((r) => setTimeout(r, 1500));
       const after = await get<{ credits: number | null }>(`/api/investors/${inv.id}/wallet`);
-      if (after.credits !== null) {
+      if (after.credits) {
         console.log(`${inv.name}: ${after.credits} credits`);
         break;
       }

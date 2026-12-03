@@ -66,7 +66,7 @@ interface Traction {
   activeSubscriptions: number;
   customers: number;
   totalRevenue: number;        // cents, last 12 months
-  growthPct: number | null;    // month over month, null with < 2 months of revenue
+  growthPct: number | null;    // month over month, null with < 2 months of revenue. With a first-year baseline (below): MRR growth over the last completed month
   churnPct: number | null;     // null without subscriptions
   series: { timestamp: number; grossRevenue: number; netRevenue: number }[]; // monthly, oldest first
 }
@@ -228,12 +228,13 @@ Job `status`: `queued | running | done | failed`. Step `status`: `queued | runni
 [ { "id": "bt_1a2b3c4d", "asOf": "2021-01-01",
     "case": { "name": "Teamflow", "oneLiner": "Virtual office for remote teams", "sector": "Remote work", "asOf": "2021-01-01" },
     "predicted": { "risk": "high", "twins": ["…"], "killers": [ { "twin": "…", "category": "market_not_ready" } ],
-                   "verdicts": [ { "twin": "…", "category": "market_not_ready", "verdict": "still_alive" } ] },
+                   "verdicts": [ { "twin": "…", "category": "market_not_ready", "verdict": "still_alive" } ],
+                   "survivors": ["…"], "score": -0.5, "reasons": ["1 market cause that killed a twin still holds", "1 weaker"] },
     "actual": { "outcome": "dead", "explanation": "…", "evidence": [ { "url": "https://...", "quote": "…" } ] },
     "correct": true,
     "limitations": ["…"], "ranAt": 1764756000000 } ]
 ```
-`outcome`: `dead | pivoted | acquired | alive | unknown`. `correct` is `true`/`false` (high risk vs died or pivoted, low risk vs survived or acquired), or `null` when the risk was medium, no why-now verdict had sourced evidence (the risk is then "high" by policy, not by evidence), or the outcome unknown. The "predicted" side uses only pages from before `asOf`; the "actual" side uses only pages from after it.
+`outcome`: `dead | pivoted | acquired | alive | unknown`. `correct` is `true`/`false` (high risk vs died or pivoted, low risk vs survived or acquired), or `null` when the risk was medium, there was no sourced signal at all (the risk is then "high" by policy, not by evidence), or the outcome unknown. `dead` includes bankruptcy, liquidation or administration even when the assets were then sold; `acquired` means bought as a going business. `survivors`, `score` and `reasons` are missing on results recorded before the balanced score. The "predicted" side uses only pages from before `asOf`; the "actual" side uses only pages from after it.
 
 **[live] `POST /backtests`** body `{ name, oneLiner, sector, country?, asOf: "YYYY-MM-DD" }` → `202 { jobId, job }`. Runs in the background (steps `twins`, `killers`, `why_now`, `outcome`; events `backtest_step`, then `backtest_done`). Re-running the same name and date replaces its result. Slow and paid: run before the demo, not on stage.
 
@@ -261,6 +262,10 @@ Secrets are never returned. `signals` keeps the newest 200 observations; `error`
 **[live] `GET /investors`** → `Investor[]`
 
 **[live] `POST /investors`** body `{ name, thesis: Thesis, creemStoreId? }` → `201 Investor` (re-checks every startup against the thesis)
+
+**[live] `PATCH /investors/:id/thesis`** body `Thesis` → `Investor & { matches: Match[] }`. That investor only. Re-checks every startup: an `alerted` match the new thesis no longer fits goes back to `none`; a startup that now fits raises `threshold_crossed`. Intros already requested, matched or declined stay as they are.
+
+Traction can include a **first-year baseline** set by `npm run year-one` (months before the startup's CREEM store existed). Live CREEM sales are added on top, so every sale still moves `mrr`, `customers` and `series`. The Seizury demo uses one: 300 customers from Dec 2025 to Nov 2026 at €1,000/year.
 
 **[live] `GET /investors/:id/feed`** → the investor's deal flow (anonymous until matched or invited):
 ```ts
@@ -341,11 +346,11 @@ Killer and fund monitors share the existing minute poll locally; a one-line depl
 
 ### Deals (Dealmaker)
 
-**[live] `POST /startups/:id/offer`** body `{ risk?: "low"|"medium"|"high" }` → `{ risk, terms: DealTerms, repayment: Repayment }`. Proposed terms from verified MRR; risk defaults to the why-now verdicts. `409` without traction.
-[live] B04, the default risk policy (`riskFromWhyNow` in `server/src/domain/deal.ts`). What can't be shown with sources counts against the startup. A verdict is *supported* when it isn't `unclear` and has no `insufficientEvidence`. *Risky* means `still_alive` or unsupported.
-- `high`: no verdicts yet, no supported verdict, or at least half of them risky.
-- `low`: only when every verdict is a supported `gone`.
-- `medium`: everything in between, e.g. a `weaker`.
+**[live] `POST /startups/:id/offer`** body `{ risk?: "low"|"medium"|"high" }` → `{ risk, assessment: { level, score, signals, reasons: string[] }, terms: DealTerms, repayment: Repayment }`. Proposed terms from verified MRR; risk defaults to the research (below), `assessment` explains it. `409` without traction.
+[live] The default risk policy (`assessRisk` in `server/src/domain/deal.ts`), a balance of sourced signals:
+- Only **market causes** count (`nobody_pays`, `price`, `no_distribution_channel`, `market_not_ready`, `regulation`, `competition`, `technology`). A twin's own `team` or `ran_out_of_money` are lessons, shown but not scored (and not sent to why-now).
+- **Red** −1: a market cause still alive. **Green**: gone +1, weaker +0.5, each twin still operating +1 (at most 2). `unclear` verdicts add nothing.
+- Score ≥ 1 → `low`, ≤ −1 → `high`, in between `medium`. **No sourced signal at all → `high`** (B04: unknown risk is never low).
 
 Sending `risk` in the body overrides the policy.
 

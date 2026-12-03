@@ -11,7 +11,7 @@
  * count toward --sales.
  *
  *   npm start            # in another terminal
- *   npm run seed -- [--brief briefs/seizury-diary.json] [--sales 3] [--api http://localhost:8787]
+ *   npm run seed -- [--brief briefs/seizury.json] [--sales 3] [--api http://localhost:8787]
  */
 import { readFileSync } from "node:fs";
 import { buyCreditsForAll } from "./buy-credits.js";
@@ -24,12 +24,12 @@ const flag = (name: string, fallback: string) => {
 };
 const API = flag("api", "http://localhost:8787");
 const SALES = Number(flag("sales", "3"));
-const brief = JSON.parse(readFileSync(flag("brief", new URL("../briefs/seizury-diary.json", import.meta.url).pathname), "utf8")) as {
+const brief = JSON.parse(readFileSync(flag("brief", new URL("../briefs/seizury.json", import.meta.url).pathname), "utf8")) as {
   name: string;
   oneLiner: string;
   sector: string;
   country: string;
-  launchPlan: unknown;
+  launchPlan?: unknown;
 };
 
 async function call<T = any>(method: string, path: string, body?: unknown): Promise<T> {
@@ -50,15 +50,20 @@ console.log(`startup ${main.id} ${main.codename}${main.created ? "" : " (existin
 
 let tiers = (await call<{ research: { launched: { name: string; productId: string }[] | null } }>("GET", `/api/startups/${main.id}`)).research.launched ?? [];
 if (tiers.length === 0) {
+  // Without a launchPlan in the brief, Claude plans the prices from the research (run prep first).
   await call("POST", `/api/startups/${main.id}/launch/plan`, brief.launchPlan);
   tiers = await call("POST", `/api/startups/${main.id}/launch`);
 }
 console.log("products", tiers.map((t) => `${t.name} ${t.productId}`).join(", "));
 
+// Fictional investors (test data). Thresholds are MRR in cents, set for the
+// Seizury demo (run `npm run year-one` first: about €25k MRR). The first two are
+// alerted before the demo; `npm run rehearse -- --arm-only` puts the third just
+// above the current MRR, so the demo sale crosses it live.
 const angels = [
-  { name: "Aurora Angels", thesis: { sectors: ["Digital health"], minMrr: 2000 } },
-  { name: "Northern Health Fund", thesis: { sectors: ["Digital health", "Medtech"], minMrr: 1500, maxChurnPct: 20 } },
-  { name: "Lapland Seed", thesis: { countries: ["FI", "SE", "NO"], minMrr: 3000 } },
+  { name: "Navigli Health Angels", thesis: { sectors: ["Digital health"], countries: ["IT"], minMrr: 1_500_000 } },
+  { name: "Alpine Neurotech Fund", thesis: { sectors: ["Digital health", "Medtech"], minMrr: 2_000_000, maxChurnPct: 20 } },
+  { name: "Brera Seed", thesis: { sectors: ["Digital health"], minMrr: 3_000_000 } },
 ];
 const investors = await call<{ id: string; name: string }[]>("GET", "/api/investors");
 for (const a of angels) {

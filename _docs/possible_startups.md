@@ -1,6 +1,6 @@
 # Possible demo startups
 
-Candidates for the demo startup, researched online on 3 Dec 2026. **Decision still pending.** Once one is chosen, write its brief in `server/briefs/<startup>.json` and run `npm run prep -- --brief briefs/<startup>.json` several hours before the demo: the killer monitors only report news published after they're created.
+Candidates for the demo startup, researched online on 3 Dec 2026. **Decided: Seizury** (see the decision log). Once one is chosen, write its brief in `server/briefs/<startup>.json` and run `npm run prep -- --brief briefs/<startup>.json` several hours before the demo: the killer monitors only report news published after they're created.
 
 ## What the demo needs from the startup
 
@@ -90,4 +90,4 @@ Candidates for the demo startup, researched online on 3 Dec 2026. **Decision sti
 
 | Date | Decision | By |
 |---|---|---|
-| 3 Dec 2026 | Pending | — |
+| 3 Dec 2026 | **Seizury** (prediction + SeizuryDiary), see `server/briefs/seizury.json`. Prediction twins replace the diary-only ones: NeuroVista, Seer Medical, Epilert, MyEpi, Inepilepsy, Epsy | Team |

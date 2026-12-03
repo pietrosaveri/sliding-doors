@@ -1,0 +1,6 @@
+{
+  "name": "Seizury",
+  "oneLiner": "Predicts epileptic seizures before they happen: a personal deep-learning model per patient reads heart-rate dynamics from medical-grade wearables (many brands) and alerts in time to get safe. Its app SeizuryDiary lets patients and witnesses describe a seizure by voice and turns it into a clinical report for the neurologist, building the data that trains the predictions",
+  "sector": "Digital health",
+  "country": "IT"
+}
