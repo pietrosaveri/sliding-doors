@@ -257,6 +257,13 @@ export function createApp(deps: AppDeps) {
     return c.json(await dealmaker.reset(startup));
   });
 
+  /** B09: the founder confirms an investor's capital arrived (it is paid outside the platform). */
+  app.post("/api/startups/:id/deals/:dealId/capital", async (c) => {
+    const startup = requireStartup(store, c.req.param("id"));
+    const { investorId } = z.object({ investorId: z.string().min(1) }).parse(await c.req.json());
+    return c.json(dealmaker.confirmCapital(startup, c.req.param("dealId"), investorId));
+  });
+
   app.post("/api/startups/:id/deals/verify", async (c) => {
     const startup = requireStartup(store, c.req.param("id"));
     return c.json({ missing: (await dealmaker.verifySplits(startup)).map((d) => d.id) });

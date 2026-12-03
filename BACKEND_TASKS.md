@@ -82,7 +82,7 @@ Owns: `src/http/auth.ts`, `src/clients/keenable-select.ts`, `src/agents/monitors
 
 ## Sebastiano: money path, CREEM and demo operations
 
-**Status 3 Dec:** B01, B05, B04 and X6 are built and tested offline; the split rule (whole percentages) was checked live. Left: B09 (needs the team's decision on how investors' money moves), F9, deploy with `PUBLIC_URL`, B06 CREEM live checks.
+**Status 3 Dec:** B01, B05, B04 and X6 are built and tested offline; the split rule (whole percentages) was checked live. B09 done by Pietro (capital moves outside the platform, pledged until the founder confirms; payouts estimated). Left: F9, deploy with `PUBLIC_URL`, B06 CREEM live checks.
 
 | Order | Item | What | Notes |
 |---|---|---|---|

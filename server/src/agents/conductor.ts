@@ -303,7 +303,7 @@ export function buildBoard(store: Store, startup: Startup): Board {
         ? { status: "proposed, not launched", positioning: plan.positioning, tiers: plan.tiers.map((t) => ({ name: t.name, price: money(t.price), billing: t.billing, rationale: t.rationale })) }
         : "no pricing yet",
     investors: matches.map((m) => ({ investorId: m.investorId, name: store.getInvestor(m.investorId)?.name ?? null, status: m.status, matchesTheirThesis: m.matches })),
-    deals: deals.map((d) => ({ status: d.status, amount: money(d.terms.amount), revenueSharePct: d.terms.sharePct, capMultiple: d.terms.capMultiple, investors: d.recipients.filter((r) => r.investorId).length, note: "repayments are estimated" })),
+    deals: deals.map((d) => ({ status: d.status, amount: money(d.terms.amount), revenueSharePct: d.terms.sharePct, capMultiple: d.terms.capMultiple, investors: d.recipients.filter((r) => r.investorId).length, capital: d.recipients.filter((r) => r.investorId).map((r) => (r.capitalConfirmedAt ? "confirmed by the founder" : "pledged, not yet confirmed")), note: "Investors pay their capital to the startup directly, outside the platform; we don't verify it. Repayments are estimated from recorded sales, not confirmed by CREEM." })),
     today: new Date().toISOString().slice(0, 10),
   };
 

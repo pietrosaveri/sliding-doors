@@ -110,10 +110,11 @@ interface Repayment { cap: number; repaid: number; remaining: number; progress: 
 interface Deal {
   id: string; startupId: string; terms: DealTerms; splitId: string | null;
   status: "active" | "repaid" | "split_missing";
-  recipients: { storeId: string; investorId: string | null /* null = platform cut */; sharePct: number; received: number; cap: number | null }[];
+  recipients: { storeId: string; investorId: string | null /* null = platform cut */; sharePct: number; received: number; cap: number | null;
+    capital: "pledged" | "confirmed" | null /* null for the platform cut */; capitalConfirmedAt: number | null }[];
   repayment: Repayment;
   createdAt: number;  // live: when the deal (and its split) was opened; sales before it aren't paid out through it
-  estimated?: true; // [planned] B09 (Sebastiano): `received` and `repayment` are computed by us, CREEM doesn't confirm payouts. Show "estimated"
+  estimated: true; // [live] B09: `received` and `repayment` are computed by us from recorded sales; CREEM doesn't confirm payouts. Always show "estimated"
 }
 
 interface StartupSummary { id: string; name: string | null; codename: string; oneLiner: string | null; sector: string; country: string; creemStoreId: string | null }
@@ -222,7 +223,7 @@ Job `status`: `queued | running | done | failed`. Step `status`: `queued | runni
     "correct": true,
     "limitations": ["…"], "ranAt": 1764756000000 } ]
 ```
-`outcome`: `dead | pivoted | acquired | alive | unknown`. `correct` is `true`/`false` (high risk vs died or pivoted, low risk vs survived or acquired), or `null` when the risk was medium or the outcome unknown. The "predicted" side uses only pages from before `asOf`; the "actual" side uses only pages from after it.
+`outcome`: `dead | pivoted | acquired | alive | unknown`. `correct` is `true`/`false` (high risk vs died or pivoted, low risk vs survived or acquired), or `null` when the risk was medium, no why-now verdict had sourced evidence (the risk is then "high" by policy, not by evidence), or the outcome unknown. The "predicted" side uses only pages from before `asOf`; the "actual" side uses only pages from after it.
 
 **[live] `POST /backtests`** body `{ name, oneLiner, sector, country?, asOf: "YYYY-MM-DD" }` → `202 { jobId, job }`. Runs in the background (steps `twins`, `killers`, `why_now`, `outcome`; events `backtest_step`, then `backtest_done`). Re-running the same name and date replaces its result. Slow and paid: run before the demo, not on stage.
 
@@ -314,15 +315,17 @@ Sending `risk` in the body overrides the policy.
 ```
 Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. Creates the real CREEM split; stamps `invest` on each ticket · event `deal_opened`. `409` if an investor hasn't matched, or the startup already has an active deal.
 [live] B05: CREEM split shares are **whole percentages, at least 1% each**. `sharePct` and `platform.sharePct` must be whole numbers. The investors' shares always add up to exactly `sharePct`. Each one is `sharePct × weight` rounded by largest remainder, e.g. 8% at 1/3 each gives `[3, 3, 2]`. The platform cut goes on top. `Deal.recipients[].sharePct` holds the rounded shares actually used. When the agreement can't be kept, the answer is `400 { error }` and no split is created; the message says what to change. Cases: a fractional %, fewer % points than investors (6% across 9), an investor whose stake rounds to 0%, the same CREEM store twice, more than 10 recipients, or more than 100% in total.
-[planned] B09: the `invest` stamp is the **pledged** amount. Opening a deal doesn't move or verify the investor's money; how capital moves is a pending team decision. Don't present it as money received.
+[live] B09: **investors pay their capital to the startup directly, outside the platform** (e.g. bank transfer). Opening a deal creates the CREEM split only; it doesn't move or verify anyone's money. The ticket's `invest` stamp and the portfolio's `invested` are the **pledged** amount; each investor recipient has `capital: "pledged"` until the founder confirms receipt (below), then `"confirmed"`. A confirmation is the founder's word, not a verification by us or CREEM: say "confirmed by the founder". Payout amounts are always estimates.
+
+**[live] `POST /startups/:id/deals/:dealId/capital`** body `{ investorId }` → `200 Deal` with that investor's `capital: "confirmed"`. The founder says the investor's money arrived. Founder only. Repeating it changes nothing (no second event). `404` for an unknown deal or an investor not in it · event `capital_confirmed`
 
 **[live] `POST /startups/:id/deals/verify`** → `{ missing: string[] }` (deal ids whose split was deleted). The server also runs this check for every startup once a minute.
 **[live] `POST /startups/:id/reset-deals`** → `{ deletedSplits: number }`. Rehearsal reset for one startup · event `demo_reset`
 
-**[live] `GET /investors/:id/deals`** → the investor's positions, newest first, any status. That investor only (`403` for other actors). `sharePct` is this investor's whole-percent share of the split, `invested` the amount stamped on their ticket, and `cap` their part of the deal's cap. `progress` = received / cap (0–1). `404` for an unknown investor:
+**[live] `GET /investors/:id/deals`** → the investor's positions, newest first, any status. That investor only (`403` for other actors). `sharePct` is this investor's whole-percent share of the split, `invested` the amount stamped on their ticket (pledged; `capital` says whether the founder confirmed it arrived), `received` our estimate (`estimated: true`), and `cap` their part of the deal's cap. `progress` = received / cap (0–1). `404` for an unknown investor:
 ```json
 [ { "dealId": "...", "startupId": "...", "codename": "Fjord Line 98FB", "name": "Seizury Diary",
-    "sharePct": 4, "invested": 500, "received": 120, "cap": 600, "progress": 0.2, "status": "active" } ]
+    "sharePct": 4, "invested": 500, "capital": "pledged", "received": 120, "estimated": true, "cap": 600, "progress": 0.2, "status": "active" } ]
 ```
 `name` is present only once matched.
 
@@ -390,8 +393,9 @@ The UI should ignore event types it doesn't know.
 | [live] `matched` | `{ startupName }` | startup + investor | Frosted windows clear |
 | [live] `intro_declined` | `{ refundedCredits }` | startup + investor | Ticket returned |
 | [live] `deal_opened` | `{ dealId, terms, splitId, recipients }` | startup | Branch lines appear |
-| [live] `split_payout` | `{ dealId, payouts: { storeId, investorId, amount }[] }`, [planned] + `estimated: true` (B09) | startup | Coins fly to stations (label as estimated) |
-| [live] `deal_repaid` | `{ dealId, repaid }` | startup | Branch decouples |
+| [live] `split_payout` | `{ dealId, estimated: true, payouts: { storeId, investorId, amount }[] }` (B09) | startup | Coins fly to stations (label as estimated) |
+| [live] `deal_repaid` | `{ dealId, repaid, estimated: true }` | startup | Branch decouples |
+| [live] `capital_confirmed` | `{ dealId, investorId, amount, confirmedBy: "founder" }` | that investor + the startup's founder | The investor's station lights up as "capital received (founder-confirmed)" |
 | [live] `split_missing` | `{ dealId }`, checked every minute | startup | Warning |
 | [live] `demo_reset` | `{ deletedSplits }` | startup | Reload state |
 | [live] `demo_sale_failed` | `{ productId, checkoutUrl, error, browserMissing }` | startup | Toast with the error; offer paying `checkoutUrl` by hand |
@@ -409,7 +413,7 @@ The UI should ignore event types it doesn't know.
 | [live] `real_deals_failed` | `{ fund, error }` (generic error) | investor | Keep previous board; offer retry |
 | [live] `new_fund` | `{ fund, size, focus, url, foundAt, matchedStartupIds, sectors, evidence }` | — | New station being built; associations filtered per actor |
 
-**Refetch rule.** After `sale`, `traction_updated`, `threshold_crossed`, `matched`, `intro_*`, `deal_*`, `split_payout` or `demo_reset`, refetch `GET /startups/:id` and the current investor's `GET /investors/:id/feed`. Events carry enough to animate right away; the refetch brings the full state.
+**Refetch rule.** After `sale`, `traction_updated`, `threshold_crossed`, `matched`, `intro_*`, `deal_*`, `capital_confirmed`, `split_payout` or `demo_reset`, refetch `GET /startups/:id` and the current investor's `GET /investors/:id/feed`. Events carry enough to animate right away; the refetch brings the full state.
 
 ---
 

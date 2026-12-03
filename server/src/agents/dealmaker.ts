@@ -1,4 +1,4 @@
-import { ConflictError } from "../domain/errors.js";
+import { ConflictError, NotFoundError } from "../domain/errors.js";
 import type { CreemGateway } from "../clients/creem-gateway.js";
 import { payoutFor, repaymentState, splitRecipients, type DealTerms, type Participation, type Payment } from "../domain/deal.js";
 import type { DealRecord, Startup, Store } from "../store.js";
@@ -8,7 +8,16 @@ import { codename } from "./matchmaker.js";
  * Dealmaker: turns an accepted offer into a CREEM revenue split on the
  * startup's store, tracks what each recipient has received, and deletes the
  * split once the cap is repaid (CREEM splits have no cap of their own).
+ *
+ * What is real and what isn't (B09):
+ * - The split is real: CREEM pays each recipient its share of every sale.
+ * - The investors' capital does not move through the platform. They pay the
+ *   startup directly (bank transfer, outside CREEM); until the founder confirms
+ *   it arrived, it is only `pledged`. We never verify it ourselves.
+ * - Payouts (`received`, `repayment`) are our computation from recorded sales,
+ *   not payout confirmations from CREEM, so they are always `estimated`.
  */
+export type CapitalStatus = "pledged" | "confirmed";
 export class Dealmaker {
   constructor(
     private readonly store: Store,
@@ -46,7 +55,7 @@ export class Dealmaker {
       this.store.onceAtomic(`tx:${payment.transactionId}`, `payout:${deal.id}`, () => {
         const payouts = deal.recipients.map((r) => ({ ...r, payout: payoutFor(payment, r.sharePct) }));
         for (const p of payouts) this.store.addReceived(deal.id, p.storeId, p.payout);
-        this.store.emit("split_payout", { dealId: deal.id, payouts: payouts.map((p) => ({ storeId: p.storeId, investorId: p.investorId, amount: p.payout })) }, { startupId: startup.id });
+        this.store.emit("split_payout", { dealId: deal.id, estimated: true, payouts: payouts.map((p) => ({ storeId: p.storeId, investorId: p.investorId, amount: p.payout })) }, { startupId: startup.id });
       });
     }
     await this.settleCaps(startup);
@@ -67,9 +76,35 @@ export class Dealmaker {
       }
       this.store.atomic(() => {
         this.store.setDealStatus(deal.id, "repaid");
-        this.store.emit("deal_repaid", { dealId: deal.id, repaid: state.repaid }, { startupId: startup.id });
+        this.store.emit("deal_repaid", { dealId: deal.id, repaid: state.repaid, estimated: true }, { startupId: startup.id });
       });
     }
+  }
+
+  /**
+   * The founder confirms that this investor's capital arrived (paid outside the
+   * platform). Self-reported by the founder, not verified by us or CREEM. Repeating
+   * it changes nothing.
+   */
+  confirmCapital(startup: Startup, dealId: string, investorId: string) {
+    const deal = this.store.listDeals(startup.id).find((d) => d.id === dealId);
+    if (!deal) throw new NotFoundError("No such deal for this startup");
+    const recipient = deal.recipients.find((r) => r.investorId === investorId);
+    if (!recipient) throw new NotFoundError("This investor isn't part of the deal");
+    if (this.store.confirmCapital(deal.id, investorId)) {
+      const pledged = this.pledgedBy(deal, investorId);
+      this.store.emit("capital_confirmed", { dealId: deal.id, investorId, amount: pledged, confirmedBy: "founder" }, { startupId: startup.id, investorId });
+    }
+    return this.summary(this.store.listDeals(startup.id).find((d) => d.id === dealId)!);
+  }
+
+  /** The amount this investor pledged: the `invest` stamp on their ticket, else their share of the deal amount. */
+  private pledgedBy(deal: DealRecord, investorId: string): number {
+    const stamp = this.store.getTicket(investorId, deal.startupId)?.stamps.find((s) => s.action === "invest" && s.ref === deal.id);
+    if (stamp) return stamp.amount;
+    const own = deal.recipients.find((r) => r.investorId === investorId)?.sharePct ?? 0;
+    const investorShare = deal.recipients.filter((r) => r.investorId).reduce((s, r) => s + r.sharePct, 0);
+    return investorShare > 0 ? Math.round((deal.terms.amount * own) / investorShare) : 0;
   }
 
   /** The startup could delete the split itself; flag deals whose split disappeared. */
@@ -112,8 +147,6 @@ export class Dealmaker {
       const own = summary.recipients.find((r) => r.investorId === investorId)!;
       const startup = this.store.getStartup(deal.startupId);
       const matched = this.store.getMatch(investorId, deal.startupId)?.status === "matched";
-      const stamp = this.store.getTicket(investorId, deal.startupId)?.stamps.find((s) => s.action === "invest" && s.ref === deal.id);
-      const investorShare = summary.recipients.filter((r) => r.investorId).reduce((s, r) => s + r.sharePct, 0);
       const cap = own.cap ?? 0;
       return {
         dealId: deal.id,
@@ -121,8 +154,10 @@ export class Dealmaker {
         codename: codename(deal.startupId),
         ...(matched && startup ? { name: startup.name } : {}),
         sharePct: own.sharePct,
-        invested: stamp?.amount ?? Math.round((deal.terms.amount * own.sharePct) / investorShare),
+        invested: this.pledgedBy(deal, investorId),
+        capital: own.capital!,
         received: own.received,
+        estimated: true as const,
         cap,
         progress: cap === 0 ? 1 : Math.min(own.received, cap) / cap,
         status: deal.status,
@@ -152,16 +187,26 @@ export class Dealmaker {
     return { deletedSplits };
   }
 
-  /** Deal with its repayment state, and each investor's own share of the cap. */
+  /**
+   * Deal with its repayment state, each investor's own share of the cap and
+   * capital status. `estimated` marks `received` and `repayment` as our computation.
+   */
   summary(deal: DealRecord) {
     const investors = deal.recipients.filter((r) => r.investorId);
     const investorsReceived = investors.reduce((s, r) => s + r.received, 0);
     const repayment = repaymentState(deal.terms, investorsReceived);
     const investorShare = investors.reduce((s, r) => s + r.sharePct, 0);
+    const capital = (r: DealRecord["recipients"][number]): CapitalStatus | null => (r.investorId ? (r.capitalConfirmedAt ? "confirmed" : "pledged") : null);
     return {
       ...deal,
       repayment,
-      recipients: deal.recipients.map((r) => ({ ...r, cap: r.investorId && investorShare > 0 ? Math.round((repayment.cap * r.sharePct) / investorShare) : null })),
+      estimated: true as const,
+      recipients: deal.recipients.map((r) => ({
+        ...r,
+        capitalConfirmedAt: r.capitalConfirmedAt ?? null,
+        capital: capital(r),
+        cap: r.investorId && investorShare > 0 ? Math.round((repayment.cap * r.sharePct) / investorShare) : null,
+      })),
     };
   }
 }

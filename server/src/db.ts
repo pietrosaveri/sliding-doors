@@ -61,6 +61,13 @@ CREATE TABLE IF NOT EXISTS deal_recipients (
   received INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (deal_id, store_id)
 );
+-- B09: investors pay their capital outside the platform; the founder confirms receipt here.
+CREATE TABLE IF NOT EXISTS capital_receipts (
+  deal_id TEXT NOT NULL REFERENCES deals(id),
+  investor_id TEXT NOT NULL,
+  confirmed_at INTEGER NOT NULL,
+  PRIMARY KEY (deal_id, investor_id)
+);
 CREATE TABLE IF NOT EXISTS payments (
   transaction_id TEXT PRIMARY KEY,
   startup_id TEXT NOT NULL REFERENCES startups(id),

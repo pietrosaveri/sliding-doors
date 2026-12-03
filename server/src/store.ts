@@ -44,7 +44,8 @@ export interface DealRecord {
   terms: DealTerms;
   splitId: string | null;
   status: DealStatus;
-  recipients: { storeId: string; investorId: string | null; sharePct: number; received: number }[];
+  /** `received` is computed by us from sales, not confirmed by CREEM. `capitalConfirmedAt`: when the founder confirmed this investor's money arrived (B09). */
+  recipients: { storeId: string; investorId: string | null; sharePct: number; received: number; capitalConfirmedAt?: number | null }[];
   /** Unix ms. Payments recorded before this moment never went through this deal's split. */
   createdAt: number;
 }
@@ -234,12 +235,18 @@ export class Store {
     this.db.prepare("UPDATE deal_recipients SET received = received + ? WHERE deal_id = ? AND store_id = ?").run(amount, dealId, storeId);
   }
 
+  /** Records that the founder received this investor's capital (outside the platform). False if already recorded. */
+  confirmCapital(dealId: string, investorId: string, at = Date.now()): boolean {
+    return this.db.prepare("INSERT OR IGNORE INTO capital_receipts (deal_id, investor_id, confirmed_at) VALUES (?, ?, ?)").run(dealId, investorId, at).changes > 0;
+  }
+
   setDealStatus(dealId: string, status: DealStatus): void {
     this.db.prepare("UPDATE deals SET status = ? WHERE id = ?").run(status, dealId);
   }
 
   resetDealsAndMatches(startupId: string): void {
     this.atomic(() => {
+      this.db.prepare("DELETE FROM capital_receipts WHERE deal_id IN (SELECT id FROM deals WHERE startup_id = ?)").run(startupId);
       this.db.prepare("DELETE FROM deal_recipients WHERE deal_id IN (SELECT id FROM deals WHERE startup_id = ?)").run(startupId);
       this.db.prepare("DELETE FROM deals WHERE startup_id = ?").run(startupId);
       this.db.prepare("DELETE FROM tickets WHERE startup_id = ?").run(startupId);
@@ -385,11 +392,15 @@ export class Store {
   }
 
   private toDeal(row: DealRow): DealRecord {
+    const confirmed = new Map(
+      this.rows<{ investor_id: string; confirmed_at: number }>("SELECT investor_id, confirmed_at FROM capital_receipts WHERE deal_id = ?", row.id).map((c) => [c.investor_id, c.confirmed_at]),
+    );
     const recipients = this.rows<RecipientRow>("SELECT * FROM deal_recipients WHERE deal_id = ?", row.id).map((r) => ({
       storeId: r.store_id,
       investorId: r.investor_id,
       sharePct: r.share_pct,
       received: r.received,
+      capitalConfirmedAt: r.investor_id ? (confirmed.get(r.investor_id) ?? null) : null,
     }));
     return { id: row.id, startupId: row.startup_id, terms: JSON.parse(row.terms) as DealTerms, splitId: row.split_id, status: row.status as DealStatus, recipients, createdAt: row.created_at };
   }

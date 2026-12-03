@@ -60,7 +60,7 @@ export function narrate(event: AppEvent, store: Store): Narration | null {
       const who = investors === 1 ? "One investor" : investors > 1 ? `${investors} investors` : "The syndicate";
       const share = terms.sharePct != null ? `, ${terms.sharePct} percent of revenue` : "";
       const cap = terms.capMultiple != null ? `, capped at ${terms.capMultiple} times` : "";
-      return { say: `Deal is live. ${who}${share}${cap}.`, scene: [{ type: "follow_train", seconds: 3 }] };
+      return { say: `Deal is live. ${who}${share}${cap}. Their money is pledged, paid to the startup directly.`, scene: [{ type: "follow_train", seconds: 3 }] };
     }
     case "split_payout": {
       const payouts = Array.isArray(p.payouts) ? (p.payouts as { investorId?: string | null }[]).filter((x) => x.investorId).length : 0;
@@ -68,7 +68,9 @@ export function narrate(event: AppEvent, store: Store): Narration | null {
       return { say: `That sale paid out to ${payouts === 1 ? "one station" : `${payouts} stations`}. Estimated.`, scene: [] };
     }
     case "deal_repaid":
-      return { say: "An investor hit their cap. That branch decouples.", scene: [] };
+      return { say: "By our estimate the investors hit their cap. That branch decouples.", scene: [] };
+    case "capital_confirmed":
+      return { say: `The founder confirmed ${investorName()}'s money arrived.`, scene: [] };
     case "killer_signal": {
       const cause = VERDICTS[String(p.category)] ?? "an old killer";
       const twin = typeof p.twin === "string" ? ` What hurt ${p.twin} is moving again.` : "";
