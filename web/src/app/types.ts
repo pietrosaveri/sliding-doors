@@ -226,3 +226,27 @@ export interface Position {
 }
 
 export type { Compare, TwinCurves };
+
+/** GET /startups/:id/forecast: our revenue 12 months ahead, by analogy with the twins (agents/forecast.ts). EUR cents. */
+export interface RevenueForecast {
+  horizonMonths: number;
+  currency: "EUR";
+  ourLevel: number | null;
+  ourLevelBasis: string | null;
+  ours: { month: string; revenue: number }[];
+  bands: { monthsAhead: number; month: string; p10: number; p50: number; p90: number; mean: number }[];
+  stillSelling: number | null;
+  analogs: {
+    twin: string;
+    status: "alive" | "dead" | "acquired" | "pivoted" | "unknown";
+    matchedMonth: string;
+    matchedRevenue: number;
+    weight: number;
+    reasons: string[];
+    path: number[];
+    closesAfter: number | null;
+  }[];
+  skipped: { twin: string; reason: string }[];
+  validation: { cases: number; inBand: number; coverage: number | null; medianAbsErrorPct: number | null };
+  notes: string[];
+}

@@ -168,7 +168,7 @@ function Tickets({ id }: { id: string }) {
       ) : !tickets.length ? (
         <Empty>No tickets yet. Request an intro from your deal flow.</Empty>
       ) : (
-        <div className="grid grid-wide">
+        <div className="tickets">
           {tickets.map((t) => (
             <TicketCard key={t.id} ticket={t} startupName={nameOf(t.startupId, t.codename)} investorName={me} />
           ))}

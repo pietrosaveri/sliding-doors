@@ -58,94 +58,81 @@
   color: var(--red);
 }
 /* Forecast */
-.forecast-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+.fc-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
-  flex-wrap: wrap;
 }
-.forecast-callout {
+.fc-summary .kpi {
+  align-content: start;
+  gap: 8px;
+}
+.analogs {
+  list-style: none;
   margin: 0;
-  padding: 14px 18px;
-  border-radius: var(--r-md);
-  background: var(--periwinkle-soft);
-  color: #3b4266;
-}
-.scenarios {
-  display: grid;
-  gap: 12px;
-}
-.scenario {
-  display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(0, 1.6fr);
-  gap: 12px 28px;
-  align-items: center;
-  padding: 22px 24px;
-  border-radius: var(--r-lg);
+  padding: 0;
   border: 1px solid var(--hairline);
+  border-radius: var(--r-lg);
   background: var(--surface);
+  overflow: hidden;
 }
-.scenario-who {
+.analogs li {
   display: grid;
-  gap: 4px;
-  justify-items: start;
+  grid-template-columns: minmax(200px, 1.2fr) minmax(160px, 1fr) minmax(180px, 1fr);
+  gap: 6px 24px;
+  align-items: center;
+  padding: 16px 24px;
 }
-.scenario-who h3 {
+.analogs li + li {
+  border-top: 1px solid var(--hairline);
+}
+.analog-who {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
 }
-.scenario-who h3::before {
-  content: "";
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--c);
-  flex: none;
+.analog-who b {
+  font: 600 16px var(--text);
 }
-.scenario-who h3 {
-  font: 500 22px/1.2 var(--display);
-}
-.scenario-rate {
-  font: 600 14px var(--text);
-}
-.scenario-rate.down {
-  color: var(--red);
-}
-.scenario-rate.up {
-  color: #22764a;
-}
-.scenario-steps {
+.analog-weight {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 0;
-  border-radius: var(--r-md);
+  gap: 6px;
+}
+.analog-weight .deal-bar {
+  height: 8px;
+  border-radius: 4px;
   background: var(--surface-soft);
   overflow: hidden;
 }
-.scenario-steps > div {
-  display: grid;
-  gap: 6px;
-  padding: 14px 16px;
-  position: relative;
+.analog-weight .deal-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--periwinkle);
 }
-.scenario-steps > div + div {
-  border-left: 1px solid var(--hairline);
+.analog-end {
+  justify-self: end;
+  font: 500 20px var(--display);
 }
-.scenario-steps b {
-  font: 500 24px/1 var(--display);
+.analog-end small {
+  font: 400 13px var(--text);
+  color: var(--stone);
 }
-.scenario-note {
+.analog-end .bad {
+  font: 600 14px var(--text);
+  color: #a42f2f;
+}
+.analog-why {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--mute);
 }
 
 @media (max-width: 860px) {
   .kpis,
-  .scenario {
+  .analogs li {
     grid-template-columns: 1fr;
   }
   .kpi-big {

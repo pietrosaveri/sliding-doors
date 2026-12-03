@@ -5,10 +5,12 @@ import { LOCO_ONLY, TrainSide } from "./TrainSide";
 import "./agents.css";
 
 /**
- * The Scout run, shown between login and the train world. It always starts the
- * research job: the first time the agents really work (minutes, live progress
- * from GET /jobs/:id); once results are cached every step comes back "skipped",
- * and we replay the same steps quickly so the founder still sees who did what.
+ * The Scout run, shown between login and the train world. It first reads what
+ * is already stored (GET /startups/:id): when every step's result is there, it
+ * replays the steps quickly from that, with no job and no API calls. Only when
+ * something is missing does it start the research job (minutes the first
+ * time, live progress from GET /jobs/:id). Re-running on purpose is the
+ * Research tab's "Fill missing steps".
  */
 type StepStatus = "queued" | "running" | "done" | "skipped" | "failed";
 interface Job {
@@ -33,6 +35,8 @@ export const STEPS: Record<string, { agent: keyof typeof agentAssets; title: str
   twin_investors: { agent: "Market", title: "Finding who funded them", tool: "Keenable SELECT" },
 };
 const ORDER = Object.keys(STEPS);
+/** Where each step's result lives in GET /startups/:id `research`. Market (SELECT) is optional: without a key it never fills. */
+const STORED: Record<string, string | null> = { twins: "twins", killers: "killers", why_now: "whyNow", history: "history", curves: "curves", twin_investors: null };
 const REPLAY_MS = 750;
 /** A run that finishes this fast had everything cached. */
 const QUICK_MS = 3500;
@@ -49,6 +53,14 @@ export function AgentRun({ startupId, onDone }: { startupId: string; onDone: () 
     alive.current = true;
     (async () => {
       try {
+        // Everything already stored: show it, start nothing.
+        const stored = await call<{ research: Record<string, unknown> }>(`/startups/${startupId}`).then((s) => s.research).catch(() => null);
+        if (stored && ORDER.every((n) => STORED[n] === null || stored[STORED[n]!] != null)) {
+          setCached(true);
+          await replay(ORDER);
+          if (alive.current) setFinished(true);
+          return;
+        }
         const started = Date.now();
         const { job } = await call<{ jobId: string; job: Job }>(`/startups/${startupId}/research/run`, { body: {} });
         // Cached steps are skipped in the background within a second or two: watch closely at first.

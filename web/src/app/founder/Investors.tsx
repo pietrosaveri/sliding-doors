@@ -124,7 +124,7 @@ export function Investors({ id }: { id: string }) {
         ) : !tickets.length ? (
           <Empty>No tickets yet. Invite an investor above: the ticket shows up here.</Empty>
         ) : (
-          <div className="grid grid-wide">
+          <div className="tickets">
             {tickets.map((t) => (
               <TicketCard key={t.id} ticket={t} startupName={name} investorName={t.investorName ?? "Investor"} />
             ))}

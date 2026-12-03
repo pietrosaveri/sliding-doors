@@ -1,12 +1,11 @@
-import { BarChart, Legend, LineChart, type Bar, type Line, type Marker } from "../charts";
+import { BarChart, type Bar } from "../charts";
+import { ForecastChart } from "../ForecastChart";
 import { call } from "../session";
-import { Action, CountUp, Empty, ErrorNote, eur, host, Loading, Page, Pill, Section, STATUS, useLoad, pct } from "../kit";
-import type { Projection, StartupFull } from "../types";
+import { Action, CountUp, Empty, ErrorNote, eur, eurShort, Loading, Page, Pill, Section, STATUS, useLoad, pct } from "../kit";
+import type { RevenueForecast, StartupFull } from "../types";
 import type { RevenuePoint } from "../../api/types";
 import "./traction.css";
 
-/** Theme colours only (theme.css): periwinkle, green, slate, red. */
-const SCENARIO_COLORS = ["#6f79b8", "#3fa66b", "#2b3150", "#d64545"];
 
 /** Watcher: revenue verified sale by sale on CREEM. */
 export function Traction({ id }: { id: string }) {
@@ -17,7 +16,7 @@ export function Traction({ id }: { id: string }) {
   return (
     <Page
       title="Traction"
-      lead="Every number comes from real sales on your CREEM store, not from a pitch deck. Investors see the same figures, verified."
+      lead="Every number comes from real sales on your CREEM store."
       actions={
         <Action kind="outline" run={() => call(`/startups/${id}/refresh`, { body: {} })}>
           Refresh from CREEM
@@ -37,11 +36,7 @@ export function Traction({ id }: { id: string }) {
                 </span>
                 <div className="kpi-tags">
                   <Pill tone="good">✓ Verified by CREEM</Pill>
-                  {t.growthPct != null ? (
-                    <Pill tone={t.growthPct >= 0 ? "good" : "bad"}>{pct(t.growthPct)} month over month</Pill>
-                  ) : (
-                    <Pill>Growth shows after your second month</Pill>
-                  )}
+                  {t.growthPct != null && <Pill tone={t.growthPct >= 0 ? "good" : "bad"}>{pct(t.growthPct)} month over month</Pill>}
                 </div>
               </div>
               <div className="kpi-side">
@@ -64,6 +59,9 @@ export function Traction({ id }: { id: string }) {
     </Page>
   );
 }
+
+/** Estimates in whole euros: cents would claim a precision they don't have. */
+const eurRound = (cents: number) => eur(Math.round(cents / 100) * 100);
 
 function Kpi({ label, value, money, currency, suffix = "", tone }: { label: string; value: number | null; money?: boolean; currency?: string; suffix?: string; tone?: "bad" }) {
   return (
@@ -97,107 +95,90 @@ function monthBars(series: RevenuePoint[], currency: string): Bar[] {
   return bars;
 }
 
-/** Where you could go: your revenue read against the twins' verified revenue (TrustMRR). Estimates, said as such. */
+/** Where you could go: our revenue 12 months ahead, by analogy with every twin that was once our size (GET /forecast). Estimates, said as such. */
 function Forecast({ id }: { id: string }) {
-  const { data: p, error } = useLoad<Projection>(`/startups/${id}/projection`);
+  const { data: f, error } = useLoad<RevenueForecast>(`/startups/${id}/forecast`);
   if (error) return null;
-  if (!p) return <Loading />;
-  const our = p.ourMonth;
-  const horizon = our == null ? 12 : our + 12;
-  const endings = p.endings.filter((e) => e.endMonth <= horizon + 12);
-  const xMax = Math.max(horizon, ...endings.map((e) => e.endMonth + 1));
-  const lines: Line[] = [];
-  if (our != null) {
-    p.scenarios.forEach((sc, i) =>
-      lines.push({
-        name: `If you grow like ${sc.twin}`,
-        color: SCENARIO_COLORS[i % SCENARIO_COLORS.length]!,
-        dashed: true,
-        points: [{ x: our, y: p.ourMrr }, ...sc.mrrIn.map((m) => ({ x: our + m.months, y: m.mrr }))],
-      }),
-    );
-    // Drawn last, so your verified point sits on top of the projections that start from it.
-    // Your verified MRR today: the point every projection starts from (gross monthly revenue is on the bar chart above).
-    lines.push({ name: "Your MRR today, verified", color: "#f2a03d", points: [{ x: our, y: p.ourMrr }] });
-  }
-  const markers: Marker[] = endings.map((e) => ({ x: e.endMonth, label: `${e.twin} ${e.status === "acquired" ? "acquired" : "closed"}`, tone: e.status === "acquired" ? "info" : "bad" }));
-
+  if (!f) return <Loading />;
+  const last = f.bands[f.bands.length - 1];
+  const analogs = [...f.analogs].sort((a, b) => b.weight - a.weight);
   return (
-    <Section title="Where you could go" note="Your MRR projected with the growth your twins really had, verified by their payment provider on TrustMRR. Dashed lines are estimates; markers show when twins closed or sold.">
-      {our != null && lines.length > 0 && (
-        <div className="chart-card">
-          <div className="forecast-head">
-            <Legend items={lines.map((l) => ({ name: l.name, color: l.color, dashed: l.dashed }))} />
-            <Pill tone="ours">You are in month {our}</Pill>
-          </div>
-          <LineChart lines={lines} markers={markers} now={our} xMax={xMax} currency={p.currency} xLabel={(m) => (m === 0 ? "Month 0" : `M${m}`)} />
-        </div>
-      )}
-      {p.following && (
-        <p className="forecast-callout">
-          You are on the line of <b>{p.following.twin}</b>: ×{p.following.ratio.toFixed(2)} what they made at your age.
-        </p>
-      )}
-      {!p.scenarios.length ? (
-        <Empty>No twin has enough verified months to project from.</Empty>
+    <Section
+      title="Where you could be in 12 months"
+      note={`Each twin's revenue, from the month it was your size, carried forward from your ${f.ourLevel != null ? eur(f.ourLevel) : "first sale"}. Twins that look more like you today weigh more. Estimates, not promises.`}
+    >
+      {!f.ourLevel || !last ? (
+        <Empty>{f.notes[0] ?? "No twin has enough revenue history around your size to forecast from."}</Empty>
       ) : (
-        <div className="scenarios">
-          {p.scenarios.map((sc, i) => (
-            <article key={sc.twin} className="scenario" style={{ ["--c" as string]: SCENARIO_COLORS[i % SCENARIO_COLORS.length] }}>
-              <div className="scenario-who">
-                <span className="muted">If you grow like</span>
-                <h3>{sc.twin}</h3>
-                <span className={`scenario-rate ${sc.monthlyGrowthPct < 0 ? "down" : "up"}`}>
-                  {sc.monthlyGrowthPct < 0 ? "↘" : "↗"} {pct(sc.monthlyGrowthPct)} a month
-                </span>
-                <span className="muted">
-                  {sc.basedOnMonths} verified months · {sc.provider} ·{" "}
-                  <a href={sc.source} target="_blank" rel="noreferrer">
-                    {host(sc.source)}
-                  </a>
-                </span>
+        <>
+          <div className="fc-summary">
+            <div className="kpi">
+              <span className="kpi-label">Most likely in 12 months</span>
+              <span className="kpi-value">{eurRound(last.p50)}</span>
+              <span className="muted">a month, the median of {f.analogs.length} twins</span>
+            </div>
+            <div className="kpi">
+              <span className="kpi-label">Range</span>
+              <span className="kpi-value">
+                {eurShort(last.p10)} – {eurShort(last.p90)}
+              </span>
+              <span className="muted">8 in 10 futures land here</span>
+            </div>
+            {f.stillSelling != null && (
+              <div className="kpi">
+                <span className="kpi-label">Still selling in a year</span>
+                <span className="kpi-value">{Math.round(f.stillSelling * 100)}%</span>
+                <span className="muted">of the weighted futures</span>
               </div>
-              <div className="scenario-steps">
-                {sc.mrrIn.map((m) => (
-                  <div key={m.months}>
-                    <span className="muted">In {m.months} months</span>
-                    <b>{eur(m.mrr, p.currency)}</b>
+            )}
+          </div>
+          <div className="chart-card">
+            <div className="fc-key">
+              <span>
+                <i className="k-you" /> You today
+              </span>
+              <span>
+                <i className="k-median" /> Most likely
+              </span>
+              <span>
+                <i className="k-band" /> 10–90% range
+              </span>
+              <span>
+                <i className="k-twin" /> A twin's path
+              </span>
+              <span>
+                <i className="k-closed" /> Closed ✕
+              </span>
+            </div>
+            <ForecastChart f={f} />
+            {f.validation.cases > 0 && (
+              <span className="muted">
+                Tested on {f.validation.cases} past moments of the twins: the real revenue a year later fell inside the range {f.validation.inBand} times.
+              </span>
+            )}
+          </div>
+          <ol className="analogs">
+            {analogs.map((a) => {
+              const end = a.closesAfter != null ? null : a.path[a.path.length - 1]!;
+              return (
+                <li key={a.twin}>
+                  <div className="analog-who">
+                    <b>{a.twin}</b>
+                    <Pill tone={STATUS[a.status]?.tone}>{STATUS[a.status]?.label ?? a.status}</Pill>
                   </div>
-                ))}
-              </div>
-              {sc.monthlyGrowthPct < 0 && <p className="scenario-note">They shrank over those months: read this as the line to stay above, not a target.</p>}
-            </article>
-          ))}
-        </div>
-      )}
-      {p.atOurAge.length > 0 && (
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Twin at your age</th>
-              <th>Their revenue that month</th>
-              <th>Verified by</th>
-            </tr>
-          </thead>
-          <tbody>
-            {p.atOurAge.map((a) => (
-              <tr key={a.twin}>
-                <td>
-                  <b>{a.twin}</b> <Pill tone={STATUS[a.status]?.tone}>{STATUS[a.status]?.label ?? a.status}</Pill>
-                </td>
-                <td>
-                  {eur(a.revenue, a.currency)} <span className="muted">(month {a.month})</span>
-                </td>
-                <td>
-                  {a.provider} ·{" "}
-                  <a href={a.source} target="_blank" rel="noreferrer">
-                    {host(a.source)}
-                  </a>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  <div className="analog-weight" title="How much this twin counts in the forecast">
+                    <div className="deal-bar thin">
+                      <i style={{ width: `${Math.max(2, (a.weight / analogs[0]!.weight) * 100)}%` }} />
+                    </div>
+                    <span className="muted">weighs {Math.round(a.weight * 100)}%</span>
+                  </div>
+                  <span className="analog-end">{end != null ? <>{eurRound(end)} <small>a month in 12 months</small></> : <span className="bad">Closed after {a.closesAfter} months</span>}</span>
+                  {a.reasons.length > 0 && <p className="analog-why">{a.reasons.join(" · ")}</p>}
+                </li>
+              );
+            })}
+          </ol>
+        </>
       )}
     </Section>
   );
