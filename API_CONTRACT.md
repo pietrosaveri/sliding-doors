@@ -276,7 +276,13 @@ Job `status`: `queued | running | done | failed`. Step `status`: `queued | runni
 
 ### Deals (Dealmaker)
 
-**[live] `POST /startups/:id/offer`** body `{ risk?: "low"|"medium"|"high" }` → `{ risk, terms: DealTerms, repayment: Repayment }`. Proposed terms from verified MRR; risk defaults to the why-now verdicts. `409` without traction. [planned] B04 (Sebastiano): today, all-`unclear` verdicts give `low`. They will give `high`, as will no verdicts at all.
+**[live] `POST /startups/:id/offer`** body `{ risk?: "low"|"medium"|"high" }` → `{ risk, terms: DealTerms, repayment: Repayment }`. Proposed terms from verified MRR; risk defaults to the why-now verdicts. `409` without traction.
+[live] B04, the default risk policy (`riskFromWhyNow` in `server/src/domain/deal.ts`). What can't be shown with sources counts against the startup. A verdict is *supported* when it isn't `unclear` and has no `insufficientEvidence`. *Risky* means `still_alive` or unsupported.
+- `high`: no verdicts yet, no supported verdict, or at least half of them risky.
+- `low`: only when every verdict is a supported `gone`.
+- `medium`: everything in between, e.g. a `weaker`.
+
+Sending `risk` in the body overrides the policy.
 
 **[live] `POST /startups/:id/deals`** body:
 ```json

@@ -5,7 +5,7 @@ import * as z from "zod/v4";
 import { createSandbox, creemClient, type CreemMode, type Sandbox } from "../clients/creem.js";
 import type { CreemGateway } from "../clients/creem-gateway.js";
 import { KeenableError, type KeenableClient } from "../clients/keenable.js";
-import { DealValidationError, proposeTerms, repaymentState, type RiskLevel } from "../domain/deal.js";
+import { DealValidationError, proposeTerms, repaymentState, riskFromWhyNow, type RiskLevel } from "../domain/deal.js";
 import type { Thesis } from "../domain/thesis.js";
 import { FARES, ticketValue } from "../domain/ticket.js";
 import { Dealmaker } from "../agents/dealmaker.js";
@@ -363,11 +363,4 @@ function requireWatch(watch: KillerWatch | null | undefined): KillerWatch {
 /** Never send API keys or webhook secrets to the browser. */
 function publicStartup(s: Startup) {
   return { id: s.id, name: s.name, codename: codename(s.id), oneLiner: s.oneLiner, sector: s.sector, country: s.country, creemStoreId: s.creemStoreId };
-}
-
-export function riskFromWhyNow(verdicts: WhyNowVerdict[] | null): RiskLevel {
-  if (!verdicts || verdicts.length === 0) return "medium";
-  const alive = verdicts.filter((v) => v.verdict === "still_alive").length;
-  if (alive === 0) return "low";
-  return alive / verdicts.length >= 0.5 ? "high" : "medium";
 }

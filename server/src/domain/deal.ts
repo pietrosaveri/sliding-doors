@@ -47,6 +47,33 @@ export interface RecipientShare {
 
 export type RiskLevel = "low" | "medium" | "high";
 
+/** The parts of a Why-now verdict the risk policy reads (see agents/scout.ts WhyNowVerdict). */
+export interface RiskVerdict {
+  verdict: "gone" | "weaker" | "still_alive" | "unclear";
+  /** True when THEN or NOW had no grounded quote. Missing on verdicts cached before B03. */
+  insufficientEvidence?: boolean;
+}
+
+/**
+ * Risk from the Why-now verdicts, conservative by design: what we can't show
+ * with sources counts against the startup, never for it.
+ *
+ * - A verdict is **supported** when it isn't `unclear` and has grounded evidence on both sides.
+ * - **risky** = `still_alive`, or any unsupported verdict.
+ * - `high`: no verdicts at all, no supported verdict, or at least half of them risky.
+ * - `low`: every verdict is supported and `gone` (each killer verifiably went away).
+ * - `medium`: everything in between (e.g. some `weaker`, or under half risky).
+ */
+export function riskFromWhyNow(verdicts: readonly RiskVerdict[] | null): RiskLevel {
+  if (!verdicts || verdicts.length === 0) return "high";
+  const supported = (v: RiskVerdict) => v.verdict !== "unclear" && v.insufficientEvidence !== true;
+  if (!verdicts.some(supported)) return "high";
+  const risky = verdicts.filter((v) => !supported(v) || v.verdict === "still_alive").length;
+  if (risky / verdicts.length >= 0.5) return "high";
+  if (verdicts.every((v) => supported(v) && v.verdict === "gone")) return "low";
+  return "medium";
+}
+
 /**
  * Offer sized from verified revenue and the twins' risk: a multiple of annualised
  * revenue, a higher share and cap when the risk is higher.

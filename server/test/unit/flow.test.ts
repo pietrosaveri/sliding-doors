@@ -78,7 +78,7 @@ describe("startup to repaid deal", () => {
 
     // Three angels fund together through one split.
     const offer = (await call("POST", `/api/startups/${startup.id}/offer`, {})).json;
-    expect(offer.risk).toBe("medium");
+    expect(offer.risk).toBe("high"); // no Why-now research yet: unknown risk is priced as high (B04)
     const terms = { amount: 1000, sharePct: 8, capMultiple: 1.2 };
     const deal = await call("POST", `/api/startups/${startup.id}/deals`, {
       terms,
