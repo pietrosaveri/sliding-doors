@@ -76,6 +76,7 @@ Owns: `src/http/auth.ts`, `src/clients/keenable-select.ts`, `src/agents/monitors
 - **X4 implemented:** cache-only fund boards, background refresh with shared paid calls, stated-vs-actual focus, preserved good cache on failure and ready/failed events. **UI:** GET now returns the documented object rather than the old array.
 - **X5 implemented:** cached, sourced survivor-first ranking, distinct-twin counts, conservative name matching and unique platform-investor links.
 - **B13 backend implemented:** structured, grounded new-fund extraction, sector matching, cached reads and lifecycle endpoints, signed webhooks/poll fallback, durable deduplication and actor-filtered events. **Left:** UI consumes `new_fund` and shows the station/alert; no real discovery is implied by synthetic tests.
+- **B06 SELECT + Monitors passed live:** two sourced SELECT queries, killer monitor lifecycle and new-fund structured-schema lifecycle; temporary monitors removed. Results are in PLAN.md. No chosen-case precomputation was run; real or fictional final dataset is still undecided.
 
 ---
 
