@@ -3,7 +3,7 @@
 **Learn from the startups that came before you. Then get funded by your own sales.**
 
 <h2 align="center">
-  👉 <a href="https://sliding-doors-5173.on.boat.dev">TRY IT HERE: sliding-doors-5173.on.boat.dev</a> 👈
+  <a href="https://sliding-doors-5173.on.boat.dev">TRY IT HERE: sliding-doors-5173.on.boat.dev</a>
 </h2>
 
 <p align="center">
