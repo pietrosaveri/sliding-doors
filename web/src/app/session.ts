@@ -62,7 +62,15 @@ export async function call<T>(path: string, init: { method?: string; body?: unkn
   const res = await fetch(`/api${path}`, { method: init.method ?? (init.body !== undefined ? "POST" : "GET"), headers, body: init.body !== undefined ? JSON.stringify(init.body) : undefined });
   const text = await res.text();
   const data = text ? (JSON.parse(text) as unknown) : null;
-  if (!res.ok) throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? res.statusText);
+  if (!res.ok) {
+    const message = (data as { error?: string } | null)?.error ?? res.statusText;
+    // The saved login points at an account this server doesn't have (e.g. after a database reset): log in again.
+    if (res.status === 401 && message === "Unknown actor" && s) {
+      useSession.getState().signOut();
+      go(`#/login?role=${s.role}&mode=login`);
+    }
+    throw new ApiError(res.status, message);
+  }
   return data as T;
 }
 
