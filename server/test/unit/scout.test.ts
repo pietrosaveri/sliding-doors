@@ -33,9 +33,10 @@ describe("Scout", () => {
     const twins = await new Scout(new KeenableClient(undefined, fetch.impl), llm).findTwins(brief);
     expect(twins.map((t) => t.name)).toEqual(["Pear Therapeutics"]);
     expect(twins[0]!.evidence[0]!.capturedAt).toBe("2023-04-08T00:00:00Z");
-    // Keyless: the public endpoint, one search per planned query.
+    // Keyless: the public endpoint, one search per planned query, plus one on TrustMRR (verified revenue).
     expect(fetch.requests.every((r) => r.url.endsWith("/v1/search/public"))).toBe(true);
-    expect(fetch.requests).toHaveLength(3);
+    expect(fetch.requests).toHaveLength(4);
+    expect(fetch.requests.filter((r) => (r.body as { site?: string }).site === "trustmrr.com")).toHaveLength(1);
   });
 
   it("searches the web as of the death date for Why now", async () => {

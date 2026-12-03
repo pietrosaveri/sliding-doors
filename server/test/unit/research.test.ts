@@ -226,15 +226,15 @@ describe("Research pipeline", () => {
 });
 
 describe("Twins include survivors", () => {
-  it("keeps up to two operating twins even when the fallen fill the list", async () => {
+  it("keeps up to three operating twins even when the fallen fill the list", async () => {
     const result = { title: "t", url: "https://news.example/a", snippet: "these companies tried it" };
     const twin = (name: string, status: string) => ({ name, url: null, status, startYear: null, endYear: null, similarity: "x", evidence: [{ url: result.url, quote: "these companies tried it" }] });
     const llm = new ScriptedLlm([
       { queries: ["a", "b", "c"] },
-      { twins: [...["D1", "D2", "D3", "D4", "D5", "D6"].map((n) => twin(n, "dead")), twin("A1", "alive"), twin("A2", "alive"), twin("A3", "alive")] },
+      { twins: [...["D1", "D2", "D3", "D4", "D5", "D6"].map((n) => twin(n, "dead")), twin("A1", "alive"), twin("A2", "alive"), twin("A3", "alive"), twin("A4", "alive")] },
     ]);
     const twins = await new Scout(new KeenableClient("key", keenableRoutes({ "/v1/search": () => ({ results: [result] }) }).impl), llm).findTwins(brief, { maxTwins: 5 });
-    expect(twins.map((t) => t.name)).toEqual(["D1", "D2", "D3", "A1", "A2"]);
+    expect(twins.map((t) => t.name)).toEqual(["D1", "D2", "A1", "A2", "A3"]);
   });
 });
 

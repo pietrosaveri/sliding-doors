@@ -1,14 +1,14 @@
 /**
  * Prepares a startup for the demo from its brief, through the running API:
  * finds or creates the startup, runs the research pipeline (twins → killers →
- * why now → history → curves → twins' investors) as a background job, plans and
+ * why now → history → verified revenue → curves → twins' investors) as a background job, plans and
  * launches its prices on CREEM, and starts the killer monitors.
  *
  * Safe to run again: the startup is found by name, research steps already done
  * are skipped (history resumes twin by twin), and a launched store is kept.
  *
  *   npm start                                   # in another terminal
- *   npm run prep -- --brief briefs/seizury-diary.json [--force] [--steps twins,killers] [--no-launch] [--no-watch] [--api http://localhost:8787]
+ *   npm run prep -- --brief briefs/studiolo.json [--force] [--steps twins,killers] [--no-launch] [--no-watch] [--api http://localhost:8787]
  *
  * A brief is JSON: { name, oneLiner, sector, country, launchPlan? }. Without a
  * launchPlan, Claude proposes the tiers from the twins and competitors.

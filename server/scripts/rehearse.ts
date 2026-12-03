@@ -13,7 +13,7 @@
  * once or twice, not in a loop.
  *
  *   npm start                                   # in another terminal
- *   npm run rehearse -- [--startup "Seizury"] [--api http://localhost:8787] [--keep] [--arm-only]
+ *   npm run rehearse -- [--startup "Studiolo"] [--api http://localhost:8787] [--keep] [--arm-only]
  *
  * At the end it resets the deals and re-arms the stage moment: test sales are
  * permanent, so the last investor's threshold is moved just above today's MRR,
@@ -27,7 +27,7 @@ const option = (name: string, fallback: string) => {
   return i >= 0 && args[i + 1] ? args[i + 1]! : fallback;
 };
 const API = option("api", "http://localhost:8787");
-const NAME = option("startup", "Seizury");
+const NAME = option("startup", "Studiolo");
 
 type Json = any;
 const failures: string[] = [];
@@ -101,7 +101,7 @@ const S = startup.id as string;
 const founder = `founder:${S}`;
 const investors: Json[] = await must(null, "GET", "/api/investors");
 const by = (name: string) => investors.find((i) => i.name === name) ?? (() => { throw new Error(`No investor ${name}: run the seed`); })();
-const [lead, declined, late] = [by("Navigli Health Angels"), by("Alpine Neurotech Fund"), by("Brera Seed")];
+const [lead, declined, late] = [by("Navigli Angels"), by("Alpine AI Fund"), by("Brera Seed")];
 const inv = (i: Json) => `investor:${i.id}`;
 
 /** Resets deals and matches, then puts the last investor's threshold just above today's MRR. */

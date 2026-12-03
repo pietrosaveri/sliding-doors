@@ -11,7 +11,7 @@
  * count toward --sales.
  *
  *   npm start            # in another terminal
- *   npm run seed -- [--brief briefs/seizury.json] [--sales 3] [--api http://localhost:8787]
+ *   npm run seed -- [--brief briefs/studiolo.json] [--sales 3] [--api http://localhost:8787]
  */
 import { readFileSync } from "node:fs";
 import { buyCreditsForAll } from "./buy-credits.js";
@@ -24,7 +24,7 @@ const flag = (name: string, fallback: string) => {
 };
 const API = flag("api", "http://localhost:8787");
 const SALES = Number(flag("sales", "3"));
-const brief = JSON.parse(readFileSync(flag("brief", new URL("../briefs/seizury.json", import.meta.url).pathname), "utf8")) as {
+const brief = JSON.parse(readFileSync(flag("brief", new URL("../briefs/studiolo.json", import.meta.url).pathname), "utf8")) as {
   name: string;
   oneLiner: string;
   sector: string;
@@ -57,13 +57,13 @@ if (tiers.length === 0) {
 console.log("products", tiers.map((t) => `${t.name} ${t.productId}`).join(", "));
 
 // Fictional investors (test data). Thresholds are MRR in cents, set for the
-// Seizury demo (run `npm run year-one` first: about €25k MRR). The first two are
+// Studiolo demo (run `npm run year-one` first: about €20k MRR). The first two are
 // alerted before the demo; `npm run rehearse -- --arm-only` puts the third just
 // above the current MRR, so the demo sale crosses it live.
 const angels = [
-  { name: "Navigli Health Angels", thesis: { sectors: ["Digital health"], countries: ["IT"], minMrr: 1_500_000 } },
-  { name: "Alpine Neurotech Fund", thesis: { sectors: ["Digital health", "Medtech"], minMrr: 2_000_000, maxChurnPct: 20 } },
-  { name: "Brera Seed", thesis: { sectors: ["Digital health"], minMrr: 3_000_000 } },
+  { name: "Navigli Angels", thesis: { sectors: ["AI"], countries: ["IT"], minMrr: 1_200_000 } },
+  { name: "Alpine AI Fund", thesis: { sectors: ["AI", "SaaS"], minMrr: 1_800_000, maxChurnPct: 20 } },
+  { name: "Brera Seed", thesis: { sectors: ["AI"], minMrr: 3_000_000 } },
 ];
 const investors = await call<{ id: string; name: string }[]>("GET", "/api/investors");
 for (const a of angels) {

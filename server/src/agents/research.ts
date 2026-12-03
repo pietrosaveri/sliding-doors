@@ -1,5 +1,6 @@
 import type { KeenableClient } from "../clients/keenable.js";
 import { twinInvestorsQuery, type KeenableSelect } from "../clients/keenable-select.js";
+import { sameCompany, slugify, slugsIn, TrustMrrClient, type TrustMrrProfile } from "../clients/trustmrr.js";
 import { isMarketCause } from "../domain/deal.js";
 import { SkipStep, type StepContext } from "../jobs.js";
 import type { Startup, Store } from "../store.js";
@@ -9,11 +10,14 @@ import { hasFallen, Scout, type Killer, type StartupBrief, type Twin, type TwinS
 
 /**
  * The research pipeline for one startup: twins → killers → why now → twins'
- * history → growth curves → twins' investors. Every step saves its result in
+ * history → twins' verified revenue (TrustMRR) → growth curves → twins' investors. Every step saves its result in
  * the `research` table (kind = step name) as soon as it has it, so a run that
  * stops halfway keeps what it paid for.
  */
-export const RESEARCH_STEPS = ["twins", "killers", "why_now", "history", "curves", "twin_investors"] as const;
+export const RESEARCH_STEPS = ["twins", "killers", "why_now", "history", "verified_revenue", "curves", "twin_investors"] as const;
+
+/** Twin name → its TrustMRR profile, or null when the twin isn't on TrustMRR. */
+export type TwinRevenue = Record<string, TrustMrrProfile | null>;
 export type ResearchStep = (typeof RESEARCH_STEPS)[number];
 
 export type TwinInvestorRow = Record<string, string> & { twin: string; twinStatus: Twin["status"] };
@@ -23,6 +27,7 @@ export interface ResearchDeps {
   keenable: KeenableClient;
   llm: Llm;
   select?: KeenableSelect | null;
+  trustmrr?: TrustMrrClient;
 }
 
 export class ResearchPipeline {
@@ -55,6 +60,13 @@ export class ResearchPipeline {
         case "history":
           // Not skipped as a whole: it resumes twin by twin.
           await ctx.step(name, () => this.history(startup, { force }), (r) => describeWithFailures(`${r.read} twins read, ${r.cached} already stored`, r.failed));
+          break;
+        case "verified_revenue":
+          await ctx.step(
+            name,
+            async () => (cachedUnlessForced("verified_revenue"), this.verifiedRevenue(startup)),
+            (r) => `${Object.values(r).filter(Boolean).length} of ${Object.keys(r).length} twins on TrustMRR`,
+          );
           break;
         case "curves":
           await ctx.step(name, async () => this.curves(startup), (c) => `${c.twins.length} curves`);
@@ -149,10 +161,48 @@ export class ResearchPipeline {
     return updated;
   }
 
-  /** Growth curves from the stored history (no API calls). */
+  /**
+   * Each twin's revenue as its payment provider reports it, from TrustMRR. A twin
+   * counts only when the profile is the same company (same website or name); a
+   * twin that isn't listed gets null. One failed lookup doesn't lose the others.
+   */
+  async verifiedRevenue(startup: Startup): Promise<TwinRevenue> {
+    const twins = this.need<Twin[]>(startup, "twins");
+    const trustmrr = this.deps.trustmrr ?? new TrustMrrClient();
+    const found: TwinRevenue = {};
+    await Promise.all(
+      twins.map(async (twin) => {
+        found[twin.name] = await this.findOnTrustMrr(twin, trustmrr).catch(() => null);
+      }),
+    );
+    this.save(startup, "verified_revenue", found);
+    const listed = Object.entries(found).filter(([, p]) => p);
+    this.deps.store.emit("verified_revenue_found", { count: listed.length, names: listed.map(([n]) => n) }, { startupId: startup.id });
+    return found;
+  }
+
+  private async findOnTrustMrr(twin: Twin, trustmrr: TrustMrrClient): Promise<TrustMrrProfile | null> {
+    // Slugs from TrustMRR pages that mention the twin, then the slugs its name and domain would have.
+    const results = await this.deps.keenable.search({ query: twin.name, site: "trustmrr.com", maxResults: 5 }).catch(() => []);
+    const fromDomain = twin.url ? slugify(new URL(twin.url.startsWith("http") ? twin.url : `https://${twin.url}`).hostname.replace(/^www\./, "").split(".")[0]!) : null;
+    // A twin found on TrustMRR already points at its page (its url or evidence).
+    const known = slugsIn([twin.url ?? "", ...twin.evidence.map((e) => e.url)]);
+    const candidates = [...new Set([...known, ...slugsIn(results.map((r) => r.url)), slugify(twin.name), ...(fromDomain && fromDomain !== "trustmrr" ? [fromDomain] : [])])].slice(0, 6);
+    for (const slug of candidates) {
+      const profile = await trustmrr.profile(slug).catch(() => null);
+      if (profile && (known.includes(slug) || sameCompany(profile, twin))) return profile;
+    }
+    return null;
+  }
+
+  /** Growth curves from the stored history and verified revenue (no API calls). */
   curves(startup: Startup): TwinCurves {
     const twins = this.need<Twin[]>(startup, "twins");
-    const curves = buildCurves(twins, this.deps.store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {});
+    const curves = buildCurves(
+      twins,
+      this.deps.store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {},
+      this.deps.store.getResearch<TwinRevenue>(startup.id, "verified_revenue") ?? {},
+    );
     this.save(startup, "curves", curves);
     return curves;
   }

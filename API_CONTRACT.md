@@ -158,6 +158,7 @@ StartupSummary & {
     launched: LaunchedTier[] | null;
     twinInvestors: TwinInvestorRow[] | null;
     curves: TwinCurves | null;          // as of the last research run (see /curves)
+    verifiedRevenue: Record<string /* twin name */, TrustMrrProfile | null> | null; // null value = twin not on TrustMRR
   };
   deals: Deal[];
   matches: Match[];                       // with investorName
@@ -185,7 +186,7 @@ For anonymous actors, research fields are also `null` when withheld by B02; this
 
 These single-step calls block until done, and each one recomputes its step. For the UI and scripts, prefer `research/run`.
 
-**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"history"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
+**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"history"|"verified_revenue"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
 
 **[live] `GET /jobs/:jobId`** → `Job` (`404` after a server restart: jobs live in memory, results don't)
 ```json
@@ -199,16 +200,22 @@ These single-step calls block until done, and each one recomputes its step. For 
 ```
 Job `status`: `queued | running | done | failed`. Step `status`: `queued | running | done | skipped | failed`. `detail` is a short human summary; `error` is set when a step failed. A failed step stops the job; the steps after it become `skipped`.
 
-**[live] `GET /startups/:id/curves`** → `TwinCurves`. F3: the twins' growth over time, for moving the ghost trains with the slider. Computed from stored history, no API calls (`409` before twins exist). Month 0 is the month Time Machine first captured the twin's site (a public-launch proxy).
+**[live] `GET /startups/:id/curves`** → `TwinCurves`. F3: the twins' growth over time, for moving the ghost trains with the slider. Computed from stored history, no API calls (`409` before twins exist). Month 0 is the month Time Machine first captured the twin's site, or the twin's founding month on TrustMRR if earlier (a public-launch proxy).
 ```json
 { "twins": [
   { "twin": "Pear Therapeutics", "status": "dead", "month0": "2019-01-01",
     "points": [
       { "month": 0,  "asOf": "2019-01-14T00:00:00Z", "teamSize": 40,  "openJobs": 12,  "minPrice": 0,    "currency": null, "tagline": "…", "trust": "reported", "source": "https://..." },
       { "month": 24, "asOf": "2021-01-10T00:00:00Z", "teamSize": null, "openJobs": null, "minPrice": 2900, "currency": "$",  "tagline": "…", "trust": "reported", "source": "https://..." } ],
-    "endMonth": 54, "endTrust": "estimated" } ] }
+    "endMonth": 54, "endTrust": "estimated", "verifiedRevenue": null },
+  { "twin": "AI SuitUp", "status": "alive", "month0": "2023-02-01",
+    "points": [ { "month": 35, "asOf": "2026-01-01", "teamSize": null, "openJobs": null, "minPrice": null, "currency": null, "tagline": null,
+                  "revenue": 542700, "revenueCurrency": "USD", "trust": "verified", "source": "https://trustmrr.com/startup/ai-suitup" } ],
+    "endMonth": null, "endTrust": null,
+    "verifiedRevenue": { "source": "TrustMRR", "url": "https://trustmrr.com/startup/ai-suitup", "provider": "Stripe", "allTime": 64945500, "last30Days": 71200, "mrr": 0, "syncedAt": "2026-12-03T08:36:06.253Z" } } ] }
 ```
-- `trust`: `verified` (payment-provider revenue) · `filed` (official filings) · `reported` (the company's own pages) · `estimated` (our approximation). Points read from the twins' own sites are `reported`; `verified` isn't produced yet (no TrustMRR).
+- `trust`: `verified` (payment-provider revenue) · `filed` (official filings) · `reported` (the company's own pages) · `estimated` (our approximation). Points read from the twins' own sites are `reported`. Twins listed on [TrustMRR](https://trustmrr.com) add one `verified` point per month (up to the last 12 months) with `revenue` in **USD cents** as their payment provider recorded it; `verifiedRevenue.provider` names that provider (`Stripe`, `Creem`, …). Show the provider and link `verifiedRevenue.url`. Website points have `revenue: null`.
+- **Research step `verified_revenue`** (between `history` and `curves`): looks each twin up on TrustMRR's public pages (no key) and keeps a profile only when it is the same company (same website or name). Stored as `research.verifiedRevenue`; event `verified_revenue_found { count, names }`.
 - `minPrice` is in minor units in the twin's own currency (not converted): `0` = only a free plan listed, `null` = no price found.
 - `endMonth` is mid-year of the twin's end year (so `endTrust: "estimated"`), and `null` for twins still alive. Twins with no captured history have no curve.
 
@@ -219,7 +226,8 @@ Job `status`: `queued | running | done | failed`. Step `status`: `queued | runni
               "theirsAtSameMonth": { "month": 0, "asOf": "…", "teamSize": 40, "openJobs": 12, "minPrice": 900, "currency": "$", "tagline": "…", "trust": "reported", "source": "https://..." },
               "stillAliveAtOurAge": true, "monthsLeftAtOurAge": 52, "priceGapPct": 0 } ] }
 ```
-- `theirsAtSameMonth` is the twin's latest point at or before our month (its first point if we're younger), or `null` if it has no curve.
+- `theirsAtSameMonth` is the twin's latest **website** point at or before our month (its first one if we're younger), or `null` if it has none.
+- `ourRevenue` `{ month, revenue, currency }`: our gross revenue in our last completed month (`ourMonth − 1`); `rows[].theirRevenueAtSameMonth` `{ month, revenue, currency, source }`: the twin's verified revenue (TrustMRR, USD cents) in that same month of its life, or the latest month before it; `null` when there is none. Currencies are not converted: show both with their own symbol.
 - `priceGapPct`: our lowest launched price vs theirs at that month, in percent (`+` = we charge more); currencies aren't converted.
 - `closestTwin`: the twin with the smallest price gap; `null` when no prices compare.
 

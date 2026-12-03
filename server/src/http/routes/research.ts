@@ -5,7 +5,7 @@ import type { RiskAssessment } from "../../domain/deal.js";
 import { buildCurves, compareWithTwins } from "../../agents/curves.js";
 import { Launcher, type LaunchedTier, type LaunchPlan } from "../../agents/launcher.js";
 import type { Llm } from "../../agents/llm.js";
-import { brief, RESEARCH_STEPS, ResearchPipeline } from "../../agents/research.js";
+import { brief, RESEARCH_STEPS, ResearchPipeline, type TwinRevenue } from "../../agents/research.js";
 import type { Twin, TwinSnapshot, WhyNowVerdict } from "../../agents/scout.js";
 import { creemClient, type CreemMode } from "../../clients/creem.js";
 import type { KeenableClient } from "../../clients/keenable.js";
@@ -73,12 +73,20 @@ export function registerResearchRoutes(app: Hono, deps: ResearchRouteDeps): void
 
   app.get("/api/startups/:id/curves", (c) => {
     const startup = requireStartup(store, c.req.param("id"));
-    return c.json(buildCurves(requireResearch<Twin[]>(store, startup.id, "twins"), store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {}));
+    return c.json(buildCurves(
+      requireResearch<Twin[]>(store, startup.id, "twins"),
+      store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {},
+      store.getResearch<TwinRevenue>(startup.id, "verified_revenue") ?? {},
+    ));
   });
 
   app.get("/api/startups/:id/compare", (c) => {
     const startup = requireStartup(store, c.req.param("id"));
-    const curves = buildCurves(requireResearch<Twin[]>(store, startup.id, "twins"), store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {});
+    const curves = buildCurves(
+      requireResearch<Twin[]>(store, startup.id, "twins"),
+      store.getResearch<Record<string, TwinSnapshot[]>>(startup.id, "history") ?? {},
+      store.getResearch<TwinRevenue>(startup.id, "verified_revenue") ?? {},
+    );
     const prices = (store.getResearch<LaunchedTier[]>(startup.id, "launched") ?? []).map((t) => t.price);
     const comparison = compareWithTwins(store.getTraction(startup.id), curves, prices);
     if (!comparison) throw new HttpError(409, "No sales yet: month 0 is the first month with revenue");

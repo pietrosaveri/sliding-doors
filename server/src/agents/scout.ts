@@ -134,7 +134,13 @@ export class Scout {
         effort: "low",
       },
     );
-    const results = await this.searchAll(plan.queries.map((query) => ({ query, mode: "pro" as const, maxResults: 8, ...pastOnly(opts.asOf) })));
+    // Today's runs also look on TrustMRR, where startups show revenue read from their payment provider.
+    // Its pages are recent, so a replay pinned to a past date leaves it out.
+    const verified: SearchParams[] = opts.asOf ? [] : [{ query: brief.oneLiner, site: "trustmrr.com", mode: "pro", maxResults: 8 }];
+    const results = await this.searchAll([
+      ...plan.queries.map((query) => ({ query, mode: "pro" as const, maxResults: 8, ...pastOnly(opts.asOf) })),
+      ...verified,
+    ]);
 
     const extracted = await this.llm.json(
       z.object({
@@ -152,7 +158,7 @@ export class Scout {
       }),
       {
         system:
-          "From the search results only, list companies that tried an idea close to the startup's (same problem, or same business model in the same market). Put companies that died, pivoted or were sold first. Then include up to two that are still operating with the same approach, when the results show them: they show what works. Exclude the startup itself, big incumbents, and anything not supported by the results. Every claim needs evidence copied from the results." +
+          "From the search results only, list companies that tried an idea close to the startup's (same problem, or same business model in the same market). Put companies that died, pivoted or were sold first. Then include up to three that are still operating with the same approach, when the results show them: they show what works. Results from trustmrr.com are startups whose revenue is verified by their payment provider: when one sells the same thing, include it (its url is its own website when the result names it). Exclude the startup itself, big incumbents, and anything not supported by the results. Every claim needs evidence copied from the results." +
           asOfRule(opts.asOf),
         user: `${briefText(brief)}\n\nSearch results:\n${formatResults(results)}`,
       },
@@ -160,9 +166,9 @@ export class Scout {
 
     const docs = toDocs(results);
     const grounded = extracted.twins.map((t) => ({ ...t, evidence: groundEvidence(t.evidence, docs) })).filter((t) => t.evidence.length > 0);
-    // Up to two survivors keep their place: they are the green signals next to the fallen.
-    const max = opts.maxTwins ?? 6;
-    const alive = grounded.filter((t) => t.status === "alive").slice(0, 2);
+    // Up to three survivors keep their place: they are the green signals next to the fallen.
+    const max = opts.maxTwins ?? 8;
+    const alive = grounded.filter((t) => t.status === "alive").slice(0, 3);
     return [...grounded.filter((t) => t.status !== "alive").slice(0, max - alive.length), ...alive];
   }
 

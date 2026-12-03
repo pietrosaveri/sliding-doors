@@ -6,8 +6,8 @@
  * DEMO DATA: these months are not verified by CREEM.
  *
  *   npm start                                   # in another terminal
- *   npm run year-one -- --startup Seizury [--customers 300] [--months 12] [--yearly-price 100000] [--api http://localhost:8787]
- *   npm run year-one -- --startup Seizury --clear   # remove it again
+ *   npm run year-one -- --startup Studiolo [--customers 216] [--months 12] [--yearly-price 120000] [--api http://localhost:8787]
+ *   npm run year-one -- --startup Studiolo --clear   # remove it again
  */
 import { openDb } from "../src/db.js";
 import { linearYear } from "../src/domain/traction.js";
@@ -19,7 +19,7 @@ const option = (name: string, fallback: string) => {
   return i >= 0 && args[i + 1] ? args[i + 1]! : fallback;
 };
 const API = option("api", "http://localhost:8787");
-const name = option("startup", "Seizury");
+const name = option("startup", "Studiolo");
 
 const store = new Store(openDb(option("db", new URL("../../.data/app.db", import.meta.url).pathname)));
 const startup = store.listStartups().find((s) => s.name === name);
@@ -31,9 +31,9 @@ if (args.includes("--clear")) {
 } else {
   const now = new Date();
   const baseline = linearYear({
-    customers: Number(option("customers", "300")),
+    customers: Number(option("customers", "216")),
     months: Number(option("months", "12")),
-    yearlyPrice: Number(option("yearly-price", "100000")),
+    yearlyPrice: Number(option("yearly-price", "120000")),
     currency: "EUR",
     until: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)),
   });
