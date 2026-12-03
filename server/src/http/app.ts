@@ -278,8 +278,8 @@ export function createApp(deps: AppDeps) {
     const desk = requireDesk(deps.agentDesk);
     const raw = await c.req.text();
     if (deps.platformWebhookSecret && !verifyCreemSignature(raw, c.req.header("creem-signature"), deps.platformWebhookSecret)) return c.json({ error: "Bad signature" }, 401);
-    const id = (JSON.parse(raw) as { id?: string }).id ?? "";
-    if (store.markProcessed(id)) await desk.handle(raw, id);
+    // Marks the event processed only once the credits are granted; a failure answers 500 so CREEM retries.
+    await desk.handle(raw, (JSON.parse(raw) as { id?: string }).id ?? "");
     return c.json({ ok: true });
   });
 

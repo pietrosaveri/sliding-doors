@@ -33,20 +33,40 @@ export class Dealmaker {
     return deal;
   }
 
-  /** Credits one payment to every active deal; closes deals whose investors are fully repaid. */
-  async recordPayment(startup: Startup, payment: Payment): Promise<void> {
+  /**
+   * Credits one payment to every active deal whose split existed when it was paid,
+   * then closes deals whose investors are fully repaid. Safe to call again for the
+   * same transaction: each deal is credited once, and only the cap check repeats.
+   */
+  async recordPayment(startup: Startup, payment: Payment & { transactionId: string; recordedAt: number }): Promise<void> {
     for (const deal of this.store.listDeals(startup.id, "active")) {
-      const payouts = deal.recipients.map((r) => ({ ...r, payout: payoutFor(payment, r.sharePct) }));
-      for (const p of payouts) this.store.addReceived(deal.id, p.storeId, p.payout);
-      this.store.emit("split_payout", { dealId: deal.id, payouts: payouts.map((p) => ({ storeId: p.storeId, investorId: p.investorId, amount: p.payout })) }, { startupId: startup.id });
+      if (deal.createdAt > payment.recordedAt) continue;
+      this.store.onceAtomic(`tx:${payment.transactionId}`, `payout:${deal.id}`, () => {
+        const payouts = deal.recipients.map((r) => ({ ...r, payout: payoutFor(payment, r.sharePct) }));
+        for (const p of payouts) this.store.addReceived(deal.id, p.storeId, p.payout);
+        this.store.emit("split_payout", { dealId: deal.id, payouts: payouts.map((p) => ({ storeId: p.storeId, investorId: p.investorId, amount: p.payout })) }, { startupId: startup.id });
+      });
+    }
+    await this.settleCaps(startup);
+  }
 
-      const investorsReceived = payouts.filter((p) => p.investorId).reduce((s, p) => s + p.received + p.payout, 0);
+  /**
+   * Removes the split of every active deal that reached its cap. A failed CREEM call
+   * leaves the deal active, so the next attempt tries again; a split that is already
+   * gone counts as removed.
+   */
+  async settleCaps(startup: Startup): Promise<void> {
+    for (const deal of this.store.listDeals(startup.id, "active")) {
+      const investorsReceived = deal.recipients.filter((r) => r.investorId).reduce((s, r) => s + r.received, 0);
       const state = repaymentState(deal.terms, investorsReceived);
-      if (state.capReached && deal.splitId) {
+      if (!state.capReached) continue;
+      if (deal.splitId && (await this.creem.splitExists(startup.creemApiKey, deal.splitId))) {
         await this.creem.deleteSplit(startup.creemApiKey, deal.splitId);
+      }
+      this.store.atomic(() => {
         this.store.setDealStatus(deal.id, "repaid");
         this.store.emit("deal_repaid", { dealId: deal.id, repaid: state.repaid }, { startupId: startup.id });
-      }
+      });
     }
   }
 

@@ -45,6 +45,8 @@ export interface DealRecord {
   splitId: string | null;
   status: DealStatus;
   recipients: { storeId: string; investorId: string | null; sharePct: number; received: number }[];
+  /** Unix ms. Payments recorded before this moment never went through this deal's split. */
+  createdAt: number;
 }
 
 export interface AppEvent {
@@ -60,6 +62,9 @@ export interface AppEvent {
 export class Store {
   /** Emits "event" with every AppEvent as it is recorded. */
   readonly feed = new EventEmitter();
+  /** Nesting depth of atomic(); events recorded inside reach the feed only after the outermost commit. */
+  private depth = 0;
+  private pendingFeed: AppEvent[] = [];
 
   constructor(private readonly db: Db) {}
 
@@ -194,12 +199,12 @@ export class Store {
 
   // --- deals ---
 
-  addDeal(d: Omit<DealRecord, "id">): DealRecord {
-    const deal = { ...d, id: randomUUID() };
-    this.transaction(() => {
+  addDeal(d: Omit<DealRecord, "id" | "createdAt">): DealRecord {
+    const deal: DealRecord = { ...d, id: randomUUID(), createdAt: Date.now() };
+    this.atomic(() => {
       this.db
         .prepare("INSERT INTO deals (id, startup_id, terms, split_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(deal.id, d.startupId, JSON.stringify(d.terms), d.splitId, d.status, Date.now());
+        .run(deal.id, d.startupId, JSON.stringify(d.terms), d.splitId, d.status, deal.createdAt);
       for (const r of d.recipients) {
         this.db
           .prepare("INSERT INTO deal_recipients (deal_id, store_id, investor_id, share_pct, received) VALUES (?, ?, ?, ?, ?)")
@@ -225,7 +230,7 @@ export class Store {
   }
 
   resetDealsAndMatches(startupId: string): void {
-    this.transaction(() => {
+    this.atomic(() => {
       this.db.prepare("DELETE FROM deal_recipients WHERE deal_id IN (SELECT id FROM deals WHERE startup_id = ?)").run(startupId);
       this.db.prepare("DELETE FROM deals WHERE startup_id = ?").run(startupId);
       this.db.prepare("DELETE FROM tickets WHERE startup_id = ?").run(startupId);
@@ -243,9 +248,50 @@ export class Store {
     return result.changes === 1;
   }
 
-  /** Marks a webhook event as processed; returns false if it was seen before. */
+  /** When a payment was first recorded (Unix ms), or null if it never was. */
+  paymentRecordedAt(transactionId: string): number | null {
+    return this.row<{ created_at: number }>("SELECT created_at FROM payments WHERE transaction_id = ?", transactionId)?.created_at ?? null;
+  }
+
+  /** True once every step of this webhook event has finished. */
+  isProcessed(eventId: string): boolean {
+    return this.row("SELECT 1 FROM processed_events WHERE event_id = ?", eventId) !== undefined;
+  }
+
+  /** Marks a webhook event as fully processed; returns false if it already was. Call it after the event's last step. */
   markProcessed(eventId: string): boolean {
     return this.db.prepare("INSERT OR IGNORE INTO processed_events (event_id, processed_at) VALUES (?, ?)").run(eventId, Date.now()).changes === 1;
+  }
+
+  stepDone(key: string, step: string): boolean {
+    return this.row("SELECT 1 FROM processing_steps WHERE key = ? AND step = ?", key, step) !== undefined;
+  }
+
+  markStep(key: string, step: string): void {
+    this.db.prepare("INSERT OR IGNORE INTO processing_steps (key, step, done_at) VALUES (?, ?, ?)").run(key, step, Date.now());
+  }
+
+  /**
+   * Runs a local step at most once: its writes and its done-marker commit together,
+   * so a crash or a redelivery can neither skip it nor apply it twice.
+   */
+  onceAtomic(key: string, step: string, fn: () => void): boolean {
+    return this.atomic(() => {
+      if (this.stepDone(key, step)) return false;
+      fn();
+      this.markStep(key, step);
+      return true;
+    });
+  }
+
+  /**
+   * Runs a step that calls an outside service, until it succeeds once. The step must be
+   * safe to repeat (idempotent), because a crash between it and the marker repeats it.
+   */
+  async onceRemote(key: string, step: string, fn: () => Promise<void>): Promise<void> {
+    if (this.stepDone(key, step)) return;
+    await fn();
+    this.markStep(key, step);
   }
 
   // --- settings (platform store, products) ---
@@ -278,7 +324,8 @@ export class Store {
       .prepare("INSERT INTO events (type, startup_id, investor_id, payload, created_at) VALUES (?, ?, ?, ?, ?)")
       .run(type, refs.startupId ?? null, refs.investorId ?? null, JSON.stringify(payload), createdAt);
     const event: AppEvent = { id: Number(result.lastInsertRowid), type, startupId: refs.startupId ?? null, investorId: refs.investorId ?? null, payload, createdAt };
-    this.feed.emit("event", event);
+    if (this.depth > 0) this.pendingFeed.push(event);
+    else this.feed.emit("event", event);
     return event;
   }
 
@@ -295,15 +342,37 @@ export class Store {
     return this.db.prepare(sql).get(...params) as unknown as T | undefined;
   }
 
-  private transaction(fn: () => void): void {
+  /**
+   * Runs fn in one SQLite transaction (nested calls join the outer one). Events
+   * recorded inside reach live listeners only after the commit, and never after a rollback.
+   * fn must be synchronous: node:sqlite is, and an await would let other writes in.
+   */
+  atomic<T>(fn: () => T): T {
+    if (this.depth > 0) {
+      this.depth++;
+      try {
+        return fn();
+      } finally {
+        this.depth--;
+      }
+    }
     this.db.exec("BEGIN");
+    this.depth = 1;
+    let result: T;
     try {
-      fn();
+      result = fn();
       this.db.exec("COMMIT");
     } catch (err) {
       this.db.exec("ROLLBACK");
+      this.pendingFeed = [];
       throw err;
+    } finally {
+      this.depth = 0;
     }
+    const committed = this.pendingFeed;
+    this.pendingFeed = [];
+    for (const e of committed) this.feed.emit("event", e);
+    return result;
   }
 
   private toDeal(row: DealRow): DealRecord {
@@ -313,7 +382,7 @@ export class Store {
       sharePct: r.share_pct,
       received: r.received,
     }));
-    return { id: row.id, startupId: row.startup_id, terms: JSON.parse(row.terms) as DealTerms, splitId: row.split_id, status: row.status as DealStatus, recipients };
+    return { id: row.id, startupId: row.startup_id, terms: JSON.parse(row.terms) as DealTerms, splitId: row.split_id, status: row.status as DealStatus, recipients, createdAt: row.created_at };
   }
 }
 
@@ -347,6 +416,7 @@ interface DealRow {
   terms: string;
   split_id: string | null;
   status: string;
+  created_at: number;
 }
 interface RecipientRow {
   store_id: string;

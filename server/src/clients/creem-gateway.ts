@@ -1,3 +1,4 @@
+import { CreemError } from "creem/models/errors";
 import type { CreemMode } from "./creem.js";
 import { creemClient } from "./creem.js";
 import type { StatsSnapshot, SubscriptionStatus } from "../domain/traction.js";
@@ -63,12 +64,14 @@ export class SdkCreemGateway implements CreemGateway {
     return { id: split.id };
   }
 
+  /** False only when CREEM says the split is gone (404) or disabled; other failures throw, so callers retry. */
   async splitExists(apiKey: string, splitId: string): Promise<boolean> {
     try {
       const split = await this.client(apiKey).splits.retrieve({ id: splitId });
       return split.enabled !== false;
-    } catch {
-      return false;
+    } catch (err) {
+      if (err instanceof CreemError && err.statusCode === 404) return false;
+      throw err;
     }
   }
 

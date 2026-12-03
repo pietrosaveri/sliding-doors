@@ -69,9 +69,17 @@ CREATE TABLE IF NOT EXISTS payments (
   currency TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+-- An event is marked processed only once every step it triggers has finished.
 CREATE TABLE IF NOT EXISTS processed_events (
   event_id TEXT PRIMARY KEY,
   processed_at INTEGER NOT NULL
+);
+-- Steps already done for one transaction or event, so a redelivery resumes where it failed.
+CREATE TABLE IF NOT EXISTS processing_steps (
+  key TEXT NOT NULL,
+  step TEXT NOT NULL,
+  done_at INTEGER NOT NULL,
+  PRIMARY KEY (key, step)
 );
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,

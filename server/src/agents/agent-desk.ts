@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Creem } from "creem";
+import { CreemError } from "creem/models/errors";
 import { parseCreemEvent } from "../clients/creem.js";
 import type { CreemGateway } from "../clients/creem-gateway.js";
 import { checkThesis, type Thesis } from "../domain/thesis.js";
@@ -20,6 +21,8 @@ import { codename } from "./matchmaker.js";
  */
 export const CREDITS_PER_PACK = 100;
 const PACK_PRICE = 4900;
+/** CREEM account names are unique per customer (case-insensitive). */
+const ACCOUNT_NAME = "Agent queries";
 
 export interface PlatformStore {
   apiKey: string;
@@ -60,37 +63,80 @@ export class AgentDesk {
     return checkout.checkoutUrl ?? "";
   }
 
-  /** Drains the platform store's CREEM events and grants credits for paid packs. */
+  /**
+   * Drains the platform store's CREEM events and grants credits for paid packs.
+   * An event whose grant fails stays unacknowledged and is retried on the next poll.
+   */
   async pollOnce(): Promise<number> {
     const events = await this.creem.pendingEvents(this.platform.apiKey, this.platform.webhookId);
+    let handled = 0;
     for (const e of events) {
-      if (this.store.markProcessed(e.id)) await this.handle(e.body, e.id);
+      try {
+        await this.handle(e.body, e.id);
+      } catch (err) {
+        console.error(`Credit pack event ${e.id} will be retried: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
       await this.creem.ackEvent(this.platform.apiKey, this.platform.webhookId, e.id);
+      handled++;
     }
-    return events.length;
+    return handled;
   }
 
+  /**
+   * Grants a paid credit pack, once, as resumable steps: find or open the investor's
+   * credits account, credit it (CREEM idempotency key per checkout, so a retry never
+   * pays twice), then announce it. The event is marked processed only at the end;
+   * on failure it throws so the delivery is retried.
+   */
   async handle(rawBody: string, eventId: string): Promise<void> {
+    if (eventId && this.store.isProcessed(eventId)) return;
     const event = parseCreemEvent(rawBody, eventId);
-    if (event.eventType !== "checkout.completed") return;
-    const o = event.object;
+    const pack = event.eventType === "checkout.completed" ? this.packFrom(event.object) : null;
+    if (pack) {
+      const key = `pack:${pack.checkoutId ?? event.id}`;
+      const accountId = await this.ensureAccount(pack.investorId, pack.customerId);
+      await this.store.onceRemote(key, "credit", async () => {
+        try {
+          await this.sdk(this.platform.apiKey).customerCredits.creditAccount({
+            id: accountId,
+            creditDebitRequestDto: { amount: String(CREDITS_PER_PACK), reference: event.id || key, idempotencyKey: key },
+          });
+        } catch (err) {
+          // 409: CREEM already applied this idempotency key (a retry after a lost response).
+          if (!(err instanceof CreemError && err.statusCode === 409)) throw err;
+        }
+      });
+      this.store.onceAtomic(key, "announce", () => this.store.emit("credits_granted", { credits: CREDITS_PER_PACK }, { investorId: pack.investorId }));
+    }
+    if (eventId) this.store.markProcessed(eventId);
+  }
+
+  /** The credit-pack purchase in a checkout.completed payload, or null for any other sale. */
+  private packFrom(o: Record<string, unknown>): { investorId: string; customerId: string; checkoutId: string | null } | null {
     const product = o.product as { id?: string } | string | undefined;
     const productId = typeof product === "string" ? product : product?.id;
-    if (productId !== this.platform.creditsProductId) return;
+    if (productId !== this.platform.creditsProductId) return null;
     const investorId = (o.metadata as Record<string, string> | undefined)?.investorId;
     const customer = o.customer as { id?: string } | string | undefined;
     const customerId = typeof customer === "string" ? customer : customer?.id;
-    if (!investorId || !customerId) return;
+    if (!investorId || !customerId) return null;
+    return { investorId, customerId, checkoutId: typeof o.id === "string" ? o.id : null };
+  }
 
-    const existing = this.store.getSetting<string>(`credits_account:${investorId}`);
+  /**
+   * The investor's credits account: the one we saved, else the one CREEM already has for
+   * this customer (a previous attempt created it but failed before saving), else a new, empty one.
+   */
+  private async ensureAccount(investorId: string, customerId: string): Promise<string> {
+    const saved = this.accountOf(investorId);
+    if (saved) return saved;
     const credits = this.sdk(this.platform.apiKey).customerCredits;
-    if (existing) {
-      await credits.creditAccount({ id: existing, creditDebitRequestDto: { amount: String(CREDITS_PER_PACK), reference: eventId, idempotencyKey: eventId } });
-    } else {
-      const account = await credits.createAccount({ customerId, name: "Agent queries", unitLabel: "queries", initialBalance: String(CREDITS_PER_PACK) });
-      this.store.setSetting(`credits_account:${investorId}`, account.id);
-    }
-    this.store.emit("credits_granted", { credits: CREDITS_PER_PACK }, { investorId });
+    const page = await credits.listAccounts({ customerId, limit: 100 });
+    const found = page.result.data.find((a) => a.name.trim().toLowerCase() === ACCOUNT_NAME.toLowerCase());
+    const id = found?.id ?? (await credits.createAccount({ customerId, name: ACCOUNT_NAME, unitLabel: "queries" })).id;
+    this.store.setSetting(`credits_account:${investorId}`, id);
+    return id;
   }
 
   /** The investor's credit balance, or null before they bought a pack. */
