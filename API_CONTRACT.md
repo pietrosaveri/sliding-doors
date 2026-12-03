@@ -148,6 +148,7 @@ interface AnonymousProfile { startupId: string; codename: string; sector: string
 ```ts
 StartupSummary & {
   traction: Traction | null;
+  risk: "low" | "medium" | "high" | null;  // [live] the B04 policy on the why-now verdicts, same as /offer; null for investors who can't see the research
   research: {
     twins: Twin[] | null;
     killers: Killer[] | null;

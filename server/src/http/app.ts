@@ -115,13 +115,16 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/startups/:id", (c) => {
     const startup = requireStartup(store, c.req.param("id"));
+    const whyNow = store.getResearch<WhyNowVerdict[]>(startup.id, "why_now");
     const detail = {
       ...publicStartup(startup),
       traction: store.getTraction(startup.id),
+      // The same policy /offer uses, so every view of this startup tells one story (B04).
+      risk: riskFromWhyNow(whyNow),
       research: {
         twins: store.getResearch<Twin[]>(startup.id, "twins"),
         killers: store.getResearch<Killer[]>(startup.id, "killers"),
-        whyNow: store.getResearch<WhyNowVerdict[]>(startup.id, "why_now"),
+        whyNow,
         history: store.getResearch(startup.id, "history"),
         launchPlan: store.getResearch<LaunchPlan>(startup.id, "launch_plan"),
         launched: store.getResearch(startup.id, "launched"),
@@ -139,6 +142,8 @@ export function createApp(deps: AppDeps) {
       ...(visible ? detail : anonymousStartup(detail, canSeeStartupName(store, actor, startup.id))),
       // Research, pricing descriptions and checkout URLs can identify the startup.
       research: visible ? detail.research : Object.fromEntries(Object.keys(detail.research).map((key) => [key, null])),
+      // Derived from the research, so withheld with it.
+      risk: visible ? detail.risk : null,
       matches: actor.role === "investor" ? detail.matches.filter((m) => m.investorId === actor.id).map(({ investorName: _name, ...m }) => m) : [],
       tickets: actor.role === "investor" ? detail.tickets.filter((t) => t.investorId === actor.id) : [],
       deals: visible && actor.role === "investor" ? detail.deals.filter((d) => d.recipients.some((r) => r.investorId === actor.id))

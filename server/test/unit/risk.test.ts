@@ -39,6 +39,33 @@ describe("risk from Why-now verdicts", () => {
   });
 });
 
+describe("GET /startups/:id risk", () => {
+  it("is the same level /offer uses, for every mix of verdicts, and hidden from investors who can't see the research", async () => {
+    const store = new Store(openDb(":memory:"));
+    const { app } = createApp({
+      store,
+      creem: new FakeCreem(),
+      keenable: new KeenableClient(undefined, (() => Promise.reject(new Error("offline"))) as typeof fetch),
+      llm: null,
+      creemMode: "test",
+      newSandbox: async () => ({ apiKey: "key_1", storeId: "sto_1", claimToken: "", claimUrl: "", expiresAt: "" }),
+    });
+    const post = (path: string, body?: unknown) => app.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const { id } = (await (await post("/api/startups", { name: "X", oneLiner: "x", sector: "SaaS", country: "FI" })).json()) as { id: string };
+    const investor = (await (await post("/api/investors", { name: "Angel", thesis: {} })).json()) as { id: string };
+    store.saveTraction(id, computeTraction({ currency: "EUR", monthlyRecurringRevenue: 10000, netMonthlyRecurringRevenue: 10000, activeSubscriptions: 10, totalCustomers: 10, totalRevenue: 30000, periods: [] }));
+    const detail = async (actor?: string) => (await (await app.request(`/api/startups/${id}`, { headers: actor ? { "X-Actor": actor } : {} })).json()) as { risk: string | null };
+
+    expect((await detail()).risk).toBe("high"); // no research yet
+    for (const verdicts of [[v("gone"), v("gone")], [v("gone"), v("unclear"), v("unclear")], [v("gone"), v("weaker")], [v("unclear")]]) {
+      store.saveResearch(id, "why_now", verdicts);
+      const offer = (await (await post(`/api/startups/${id}/offer`)).json()) as { risk: string };
+      expect((await detail(`founder:${id}`)).risk).toBe(offer.risk);
+    }
+    expect((await detail(`investor:${investor.id}`)).risk).toBeNull();
+  });
+});
+
 describe("POST /startups/:id/offer", () => {
   const setup = async () => {
     const store = new Store(openDb(":memory:"));
