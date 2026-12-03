@@ -1,0 +1,342 @@
+# API contract: backend ⇄ UI
+
+The single source of truth for what the UI calls and what it gets back. Both teams work from this file in parallel.
+
+- **Backend:** when you add or change an endpoint, update this file in the same commit. Never change a shape marked ✅ without telling the UI team.
+- **UI:** build against the shapes here. For 🚧 endpoints, mock with the example JSON given; the real one will return the same shape.
+
+| Mark | Meaning |
+|---|---|
+| ✅ | Live now on `http://localhost:8787` |
+| 🚧 | Agreed, being built (owner in brackets). Mock it until it's live |
+
+---
+
+## Conventions
+
+- **Base URL:** `http://localhost:8787/api` (the web dev server proxies `/api`). CORS is open on `/api/*`.
+- **JSON** in and out. Send `Content-Type: application/json` on POST bodies.
+- **Money is always in minor units (cents), EUR**, as integers. `3700` = €37.00. Format it in the UI.
+- **Dates:** `createdAt`/`at`/`timestamp` are Unix **milliseconds**; research dates (`asOf`, `diedAround`, `capturedAt`) are ISO strings.
+- **IDs** are opaque strings (UUIDs). Never parse them.
+- **Nullable** fields are `null`, never missing, unless marked optional (`?`).
+- **Errors:** always `{ "error": string }`, sometimes with extra fields.
+
+| Status | Meaning | UI should |
+|---|---|---|
+| 400 | Invalid body (`issues` lists Zod errors) | Show the message |
+| 401 | Bad/missing agent token | — |
+| 402 | Not enough credits | Offer "Buy credits" (`POST /investors/:id/credits/checkout`) |
+| 404 | Unknown startup/investor | — |
+| 409 | A step must run first (e.g. "Run the twins step first", "Refresh traction first", investor not matched) | Show the message |
+| 503 | Claude or Keenable key not configured (`needs: "keenable"` when it's Keenable) | Fall back to cached/fixture data |
+| 202 | Accepted, runs in the background; results arrive as events | Show progress from the event stream |
+
+**🚧 Who is calling (B02, Matteo).** Every request sends `X-Actor: founder:<startupId>` or `X-Actor: investor:<investorId>`. SSE can't send headers, so use `?actor=` there. It's demo-grade identity (the UI picks the role in its role switcher), no passwords. Once live:
+- An investor sees a startup's `name`, `oneLiner` and `creemStoreId` **only after a match**. Until then `GET /startups`, `GET /startups/:id`, the feed, `GET /events` and SSE give `name: null`, `oneLiner: null` and the `codename`, and event payloads drop names (`startupName`, `investorName`).
+- Founder-only actions answer `403` for anyone but that startup's founder: `intro/respond`, `launch*`, `research/*`, `deals`, `offer`, `watch`.
+- No header = today's behaviour until the UI sends it. After the switch-over (announced in chat), no header = `401`.
+
+**Slow endpoints.** Research POSTs call Claude and Keenable and take from 10 s to minutes. The UI should **never call research POSTs during the demo**: read cached research from `GET /startups/:id`. Live demo moments go through the event stream.
+
+---
+
+## Shared types
+
+TypeScript, mirrored in `web/src/api/types.ts`.
+
+```ts
+interface Evidence { url: string; quote: string; capturedAt?: string | null; publishedAt?: string | null }
+
+interface Traction {
+  currency: string;            // "EUR"
+  mrr: number;                 // cents
+  activeSubscriptions: number;
+  customers: number;
+  totalRevenue: number;        // cents, last 12 months
+  growthPct: number | null;    // month over month, null with < 2 months of revenue
+  churnPct: number | null;     // null without subscriptions
+  series: { timestamp: number; grossRevenue: number; netRevenue: number }[]; // monthly, oldest first
+}
+
+type KillerCategory = "no_distribution_channel" | "nobody_pays" | "price" | "market_not_ready" | "regulation" | "competition" | "ran_out_of_money" | "technology" | "team";
+
+interface Twin { name: string; url: string | null; status: "alive" | "dead" | "acquired" | "pivoted" | "unknown"; startYear: number | null; endYear: number | null; similarity: string; evidence: Evidence[] }
+interface Killer { twin: string; category: KillerCategory; explanation: string; diedAround: string | null; evidence: Evidence[] }
+interface WhyNowVerdict {
+  twin: string; category: KillerCategory; indicator: string;
+  then: { asOf: string; evidence: Evidence[] }; now: { evidence: Evidence[] };
+  verdict: "gone" | "weaker" | "still_alive" | "unclear";   // gone = green, weaker = yellow, still_alive = red, unclear = grey
+  explanation: string;
+  insufficientEvidence?: boolean; // 🚧 B03 (Pietro): true → verdict is forced to "unclear" because THEN or NOW had no grounded quote
+}
+interface TwinSnapshot { url: string; asOf: string; tagline: string | null; priceTiers: { name: string; price: string }[]; teamSize: number | null; openJobs: number | null }
+
+interface Tier { name: string; price: number; billing: "monthly" | "yearly" | "one_time"; description: string; rationale: string; evidence: Evidence[] }
+interface LaunchedTier extends Tier { productId: string; checkoutUrl: string }
+interface LaunchPlan { positioning: string; tiers: Tier[] }
+
+interface TwinInvestorRow { company: string; investor: string; rounds: string; first_seen: string; source: string; twin: string; twinStatus: Twin["status"] } // all strings from SELECT, "" when unknown
+
+interface Thesis { sectors?: string[]; countries?: string[]; minMrr?: number; minGrowthPct?: number; maxChurnPct?: number; minActiveSubscriptions?: number }
+interface ThesisCheck { matches: boolean; reasons: { rule: string; ok: boolean; detail: string }[] }
+type MatchStatus = "none" | "alerted" | "intro_requested" | "matched" | "declined";
+interface Match { investorId: string; startupId: string; matches: boolean; check: ThesisCheck; status: MatchStatus; investorName?: string }
+
+interface TicketStamp { action: "intro" | "accept" | "return" | "invest"; by: "investor" | "startup"; credits: number; amount: number; ref: string | null; at: number }
+interface Ticket { id: string; investorId: string; startupId: string; status: "requested" | "boarded" | "returned"; stamps: TicketStamp[]; value: { credits: number; invested: number } }
+
+interface DealTerms { amount: number; sharePct: number; capMultiple: number }  // amount in cents, sharePct 0–50, cap 1–3×
+interface Repayment { cap: number; repaid: number; remaining: number; progress: number /* 0–1 */; capReached: boolean }
+interface Deal {
+  id: string; startupId: string; terms: DealTerms; splitId: string | null;
+  status: "active" | "repaid" | "split_missing";
+  recipients: { storeId: string; investorId: string | null /* null = platform cut */; sharePct: number; received: number; cap: number | null }[];
+  repayment: Repayment;
+  estimated?: true; // 🚧 B09 (Sebastiano): `received` and `repayment` are computed by us, CREEM doesn't confirm payouts. Show "estimated"
+}
+
+interface StartupSummary { id: string; name: string; codename: string; oneLiner: string; sector: string; country: string; creemStoreId: string }
+// 🚧 B02: for an investor who hasn't matched, name / oneLiner / creemStoreId are null. Always render `codename` when name is null.
+interface Investor { id: string; name: string; creemStoreId: string; thesis: Thesis }
+interface AnonymousProfile { startupId: string; codename: string; sector: string; country: string; traction: Traction | null; verified: true; name?: string /* only once matched */ }
+```
+
+---
+
+## Endpoints
+
+### Health
+
+**✅ `GET /health`** → `{ creemMode: "test" | "prod", webhookDelivery: "http" | "poll", keenable: "api_key" | "keyless", claude: "configured" | "missing" }`
+
+### Startups (founder side)
+
+**✅ `GET /startups`** → `StartupSummary[]`
+
+**✅ `GET /startups/:id`** → the whole founder view in one call:
+```ts
+StartupSummary & {
+  traction: Traction | null;
+  research: {
+    twins: Twin[] | null;
+    killers: Killer[] | null;
+    whyNow: WhyNowVerdict[] | null;
+    history: Record<string /* twin name */, TwinSnapshot[]> | null;
+    launchPlan: LaunchPlan | null;
+    launched: LaunchedTier[] | null;
+    twinInvestors: TwinInvestorRow[] | null;
+    curves: TwinCurves | null;          // 🚧 Pietro (see /curves)
+  };
+  deals: Deal[];
+  matches: Match[];                       // with investorName
+  tickets: Ticket[];
+}
+```
+`null` means "this step hasn't run yet".
+
+**✅ `POST /startups`** body `{ name, oneLiner, sector, country, creemApiKey?, creemStoreId? }` → `201 StartupSummary`. Without a key, a CREEM sandbox store is created.
+
+**✅ `POST /startups/:id/refresh`** → `Traction`. Re-reads CREEM stats; also re-checks every investor's thesis.
+
+**✅ `POST /startups/:id/checkout`** body `{ productId }` → `{ checkoutUrl }`. A fresh checkout link for a launched tier (QR code / "buy" button).
+
+**🚧 `POST /startups/:id/demo-sale`** (Sebastiano) body `{ productId? }` → `202 { ok: true }`. The server pays a checkout with the test card; a `sale` event arrives on the stream ~5–15 s later. Without `productId`, uses the cheapest launched tier.
+
+### Research (Scout). Slow: precomputed before the demo
+
+**✅ `POST /startups/:id/research/twins`** → `Twin[]` · event `twins_found`
+**✅ `POST /startups/:id/research/killers`** → `Killer[]` (needs twins) · event `killers_found`
+**✅ `POST /startups/:id/research/why-now`** → `WhyNowVerdict[]` (needs killers) · event `why_now_ready`
+**✅ `POST /startups/:id/research/history`** → `Record<string, TwinSnapshot[]>` (needs twins; very slow) · 🚧 will emit `history_progress`
+**✅ `POST /startups/:id/research/twin-investors`** → `TwinInvestorRow[]` (Keenable SELECT, 20 s–1.5 min)
+
+**🚧 `POST /startups/:id/research/run`** (Pietro) body `{ steps?: ("twins"|"killers"|"why_now"|"history"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId }`. Runs every step in order in the background, skipping cached ones unless `force`.
+
+**🚧 `GET /jobs/:jobId`** (Pietro) →
+```json
+{ "id": "job_1", "status": "running", "steps": [
+  { "name": "twins", "status": "done" },
+  { "name": "killers", "status": "running" },
+  { "name": "why_now", "status": "queued" } ],
+  "error": null, "startedAt": 1764756000000, "finishedAt": null }
+```
+`status`: `queued | running | done | failed`; each step's `status`: `queued | running | done | skipped | failed`.
+
+**🚧 `GET /startups/:id/curves`** (Pietro) → `TwinCurves`. F3, the twins' growth over time aligned to month 0, for moving the ghost trains with the slider:
+```json
+{ "twins": [
+  { "twin": "Pear Therapeutics", "status": "dead", "month0": "2019-01-01",
+    "points": [
+      { "month": 0,  "asOf": "2019-01-14T00:00:00Z", "teamSize": 40, "openJobs": 12, "minPrice": 0, "trust": "reported", "source": "https://..." },
+      { "month": 24, "asOf": "2021-01-10T00:00:00Z", "teamSize": 220, "openJobs": 30, "minPrice": null, "trust": "estimated", "source": "https://..." } ],
+    "endMonth": 52 } ] }
+```
+`trust`: `verified | filed | reported | estimated`. `endMonth` is `null` for twins still alive.
+
+**🚧 `GET /startups/:id/compare`** (Pietro) → F12, us vs our twins at the same age:
+```json
+{ "ourMonth": 2, "closestTwin": "MySeizureDiary",
+  "rows": [ { "twin": "Pear Therapeutics", "status": "dead", "theirsAtSameMonth": { "teamSize": 40, "minPrice": 0 }, "weAreAhead": true } ] }
+```
+
+**🚧 `GET /backtests`** (Pietro) → F6, cached replays "as of" a past date:
+```json
+[ { "id": "bt_1", "case": "Virtual office, as of 2021-01-01", "asOf": "2021-01-01",
+    "predicted": { "verdict": "still_alive", "killers": ["market_not_ready"], "explanation": "..." },
+    "actual": { "outcome": "Most shut down by 2023", "evidence": [ { "url": "https://...", "quote": "..." } ] },
+    "correct": true } ]
+```
+
+### Launch (Launcher)
+
+**✅ `POST /startups/:id/launch/plan`**, with no body: Claude proposes tiers. Or send your own `LaunchPlan` (1–3 tiers; `rationale`/`evidence` optional) to save an edited plan. → `LaunchPlan`
+
+**✅ `POST /startups/:id/launch`** → `LaunchedTier[]`. Creates real CREEM products + checkouts for paid tiers · event `store_launched`
+
+### Killer watch (Keenable Monitors)
+
+**✅ `POST /startups/:id/watch`** → `{ monitorId, twin, category, query, lastResultId }[]` (needs why-now)
+**✅ `DELETE /startups/:id/watch`** → `{ deleted: number }`
+**✅ `POST /startups/:id/watch/trigger`** → `{ triggered: number }`. Forces a run now; results arrive as `killer_signal` events (can take minutes).
+**🚧 `GET /startups/:id/watch`** (Matteo) →
+```json
+{ "monitors": [ { "monitorId": "mon_1", "twin": "Pear Therapeutics", "category": "nobody_pays", "query": "digital therapeutics reimbursement Germany" } ],
+  "signals": [ { "twin": "Pear Therapeutics", "category": "nobody_pays", "at": 1764756000000,
+                 "result": { "url": "https://...", "title": "...", "summary": "...", "importance": "high", "publishedAt": "2026-12-03" } } ] }
+```
+
+### Investors and matchmaking
+
+**✅ `GET /investors`** → `Investor[]`
+
+**✅ `POST /investors`** body `{ name, thesis: Thesis, creemStoreId? }` → `201 Investor` (re-checks every startup against the thesis)
+
+**✅ `GET /investors/:id/feed`** → the investor's deal flow (anonymous until matched):
+```ts
+{ status: MatchStatus; check: ThesisCheck; profile: AnonymousProfile; ticket: Ticket | null }[]
+```
+
+**✅ `POST /investors/:id/intro`** body `{ startupId }` → `{ match: Match; ticket: Ticket | null }`. Charges the **10-credit** intro fare and issues the ticket (`requested`). `402` without credits. If the startup doesn't match the thesis it answers `500` today; 🚧 this becomes `409` (Sebastiano). Asking twice charges once · event `intro_requested`
+
+**✅ `POST /startups/:id/intro/respond`** body `{ investorId, accept: boolean }` → `{ match: Match; ticket: Ticket | null }`. `accept: true` → ticket `boarded`, name revealed · event `matched`. `false` → ticket `returned`, fare refunded · event `intro_declined`
+
+**✅ `GET /investors/:id/tickets`** → `(Ticket & { codename: string })[]`
+
+**✅ `GET /investors/:id/real-deals?fund=<name>`** → `{ company, sector, round, announced, source }[]`. ⚠️ Today this runs a live SELECT (20 s–1.5 min). Will change to the cached shape below.
+**🚧 `GET /investors/:id/real-deals`** (Matteo) → served from cache, instant:
+```json
+{ "fund": "Aurora Angels", "refreshedAt": 1764756000000,
+  "deals": [ { "company": "...", "sector": "digital health", "round": "seed", "announced": "2026-09", "source": "https://..." } ],
+  "focus": { "stated": ["Digital health"], "actual": [ { "sector": "digital health", "count": 6 }, { "sector": "fintech", "count": 2 } ],
+             "lastDealAt": "2026-09", "drift": "Mostly invests as stated; 2 of the last 10 deals are fintech." } }
+```
+`deals: []` and `refreshedAt: null` before the first refresh.
+**🚧 `POST /investors/:id/real-deals/refresh`** (Matteo) → `202 { ok: true }` · event `real_deals_ready`
+
+**🚧 `GET /startups/:id/twin-investors`** (Matteo) → F16, ranked:
+```json
+[ { "investor": "Example Ventures", "score": 0.9, "survivorsBacked": 1, "twinsBacked": 2,
+    "twins": [ { "twin": "MySeizureDiary", "twinStatus": "alive", "rounds": "seed", "firstSeen": "2018-05", "source": "https://..." } ],
+    "platformInvestorId": null } ]
+```
+`platformInvestorId` is set when that fund is also an investor on our platform.
+
+**🚧 `GET /funds/new`** (Matteo) → F18, new funds spotted by monitors:
+```json
+[ { "fund": "Nordic Health Seed II", "size": "€40M", "focus": "digital health, Nordics", "url": "https://...", "foundAt": 1764756000000, "matchedStartupIds": ["..."] } ]
+```
+
+### Deals (Dealmaker)
+
+**✅ `POST /startups/:id/offer`** body `{ risk?: "low"|"medium"|"high" }` → `{ risk, terms: DealTerms, repayment: Repayment }`. Proposed terms from verified MRR; risk defaults to the why-now verdicts. `409` without traction. 🚧 B04 (Sebastiano): today, all-`unclear` verdicts give `low`. They will give `high`, as will no verdicts at all.
+
+**✅ `POST /startups/:id/deals`** body:
+```json
+{ "terms": { "amount": 1000, "sharePct": 8, "capMultiple": 1.2 },
+  "participants": [ { "investorId": "...", "weight": 0.5 }, { "investorId": "...", "weight": 0.25 }, { "investorId": "...", "weight": 0.25 } ],
+  "platform": { "storeId": "...", "sharePct": 1 },
+  "requireMatch": true }
+```
+Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. Creates the real CREEM split; stamps `invest` on each ticket · event `deal_opened`. `409` if an investor hasn't matched, or the startup already has an active deal. 🚧 B05 (Sebastiano): today each recipient is raised to at least 1%, which can inflate the total. It will instead answer `400` with a clear message when the agreed % can't be split that way.
+🚧 B09: the `invest` stamp is the **pledged** amount. Opening a deal doesn't move or verify the investor's money; how capital moves is a pending team decision. Don't present it as money received.
+
+**✅ `POST /startups/:id/deals/verify`** → `{ missing: string[] }` (deal ids whose split was deleted)
+**✅ `POST /startups/:id/reset-deals`** → `{ deletedSplits: number }`. Rehearsal reset for one startup · event `demo_reset`
+
+**🚧 `GET /investors/:id/deals`** (Sebastiano) → the investor's positions:
+```json
+[ { "dealId": "...", "startupId": "...", "codename": "Fjord Line 98FB", "name": "Seizury Diary",
+    "sharePct": 4, "invested": 500, "received": 120, "cap": 600, "progress": 0.2, "status": "active" } ]
+```
+`name` is present only once matched.
+
+**🚧 `POST /demo/reset`** (Sebastiano) → `{ deletedSplits: number, startups: number }`. Resets deals, tickets and match progress for every startup; keeps research, products, investors and credits · event `demo_reset`
+
+### Wallet and agents (CREEM Customer Credits)
+
+**✅ `GET /investors/:id/wallet`** → `{ credits: number | null /* null = never bought a pack */, fares: { intro: 10, agentQuery: 1 }, perPack: 100 }`
+**✅ `POST /investors/:id/credits/checkout`** → `{ checkoutUrl }`. A €49 pack of 100 credits; credits land a few seconds after payment · event `credits_granted`
+**✅ `POST /investors/:id/agent-key`** → `201 { token }` (shown once)
+**✅ `GET /agent/balance`** (header `Authorization: Bearer <token>`) → `{ credits: number }`
+**✅ `POST /agent/startups`** (bearer) body `Thesis` → `{ results: { codename, sector, country, verified: true, mrr, growthPct, churnPct, activeSubscriptions }[], creditsUsed: 1 }` · event `agent_query`
+
+---
+
+## Live events
+
+**✅ `GET /events/stream`**: Server-Sent Events. Each message has `event: <type>`, `id: <event id>`, `data: AppEvent` (JSON). On connect it replays history after `?after=<id>` (or `Last-Event-ID` on reconnect), then streams live. Heartbeat every 15 s.
+**✅ `GET /events?after=<id>`** → `AppEvent[]` (max 200, oldest first). Polling fallback.
+
+```ts
+interface AppEvent<P = unknown> { id: number; type: string; startupId: string | null; investorId: string | null; payload: P; createdAt: number }
+```
+
+The UI should ignore event types it doesn't know.
+
+| Type | Payload | Refs | In the train world |
+|---|---|---|---|
+| ✅ `startup_joined` | `{ name, sector }` | startup | New train |
+| ✅ `store_launched` | `{ tiers: { name, price }[] }` | startup | Ticket booths open |
+| ✅ `sale` | `{ amount, currency, eventType }` | startup | Coin, train moves |
+| ✅ `traction_updated` | `Traction` | startup | Wagons / speed |
+| ✅ `threshold_crossed` | `{ codename, sector, mrr, reasons }` | startup + investor | Investor station rings |
+| ✅ `churn` | `{ eventType }` | startup | — |
+| ✅ `intro_requested` | `{ investorName, ticketId, credits }` | startup + investor | Investor holds a ticket |
+| ✅ `matched` | `{ startupName }` | startup + investor | Frosted windows clear |
+| ✅ `intro_declined` | `{ refundedCredits }` | startup + investor | Ticket returned |
+| ✅ `deal_opened` | `{ dealId, terms, splitId, recipients }` | startup | Branch lines appear |
+| ✅ `split_payout` | `{ dealId, payouts: { storeId, investorId, amount }[] }`, 🚧 + `estimated: true` (B09) | startup | Coins fly to stations (label as estimated) |
+| ✅ `deal_repaid` | `{ dealId, repaid }` | startup | Branch decouples |
+| ✅ `split_missing` | `{ dealId }` | startup | Warning |
+| ✅ `demo_reset` | `{ deletedSplits }` | startup | Reload state |
+| ✅ `credits_granted` | `{ credits }` | investor | Wallet updates |
+| ✅ `agent_query` | `{ results, credits }` | investor | — |
+| ✅ `twins_found` | `{ count, names }` | startup | Ghost trains appear |
+| ✅ `killers_found` | `{ count }` | startup | Signs on dead tracks |
+| ✅ `why_now_ready` | `{ verdicts: { twin, category, verdict }[] }` | startup | Signals light up |
+| ✅ `killer_signal` | `{ twin, category, type, result: { url, title, summary, importance, publishedAt } \| null }` | startup | Storm cloud |
+| 🚧 `research_step` (Pietro) | `{ jobId, step, status: "running" \| "done" \| "skipped" \| "failed", error? }` | startup | Progress |
+| 🚧 `research_done` (Pietro) | `{ jobId, status: "done" \| "failed" }` | startup | Refetch `/startups/:id` |
+| 🚧 `history_progress` (Pietro) | `{ twin, done, total }` | startup | Progress |
+| 🚧 `real_deals_ready` (Matteo) | `{ fund, deals: number }` | investor | Departure board updates |
+| 🚧 `new_fund` (Matteo) | `{ fund, size, focus, url, matchedStartupIds }` | — | New station being built |
+
+**Refetch rule.** After `sale`, `traction_updated`, `threshold_crossed`, `matched`, `intro_*`, `deal_*`, `split_payout` or `demo_reset`, refetch `GET /startups/:id` and the current investor's `GET /investors/:id/feed`. Events carry enough to animate right away; the refetch brings the full state.
+
+---
+
+## Differences from `web/src/api/types.ts` today
+
+The UI's types are slightly behind the server. Add these fields (they're already returned):
+
+- `StartupDetail.tickets: Ticket[]`
+- `StartupDetail.research.twinInvestors: TwinInvestorRow[] | null`
+- `FeedItem.ticket: Ticket | null`
+- `Deal.recipients[].cap: number | null`
+- `requestIntro` / `respondIntro` return `{ match, ticket }`, not only `{ match }`
+- Event types `credits_granted`, `agent_query`, `demo_reset` exist but aren't in `EVENT_TYPES`
+
+## Local data to develop against
+
+This is **test data on the backend laptop only**: `.data/` isn't committed, and the demo startup hasn't been chosen. Running `npm start` in `server/` with that seeded DB (`.data/app.db`) gives you: startup **Seizury Diary** (codename shown in `/startups`) with 2 launched tiers (€9 and €19/month) and 3 test sales (MRR €37); investors **Aurora Angels**, **Northern Health Fund** and **Lapland Seed**, all `alerted`, with 100 credits each; 2 background startups with no sales. Research is empty until the demo startup is chosen and the research is run. Until then, use `web/src/dev/sample-research.json`.
