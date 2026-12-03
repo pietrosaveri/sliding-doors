@@ -6,7 +6,7 @@
  * (see monitors.ts).
  */
 const BASE_URL = "https://api.keenable.ai";
-const APP_TITLE = "arctic-express";
+const APP_TITLE = "sliding-doors";
 
 export interface SearchResult {
   title: string;

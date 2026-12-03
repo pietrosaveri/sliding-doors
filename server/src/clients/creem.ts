@@ -12,7 +12,7 @@ export const CREEM_BASE_URL: Record<CreemMode, string> = {
   prod: "https://api.creem.io",
 };
 
-const USER_AGENT = "arctic-express/0.1";
+const USER_AGENT = "sliding-doors/0.1";
 
 export function creemClient(apiKey: string, mode: CreemMode = "test"): Creem {
   return new Creem({ apiKey, server: mode });

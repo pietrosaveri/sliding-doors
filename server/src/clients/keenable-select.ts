@@ -57,7 +57,7 @@ export class KeenableSelect {
 
   private async connect(): Promise<Client> {
     if (this.client) return this.client;
-    const client = new Client({ name: "arctic-express", version: "0.1.0" });
+    const client = new Client({ name: "sliding-doors", version: "0.1.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(SELECT_URL), { requestInit: { headers: { "X-API-Key": this.apiKey } } }));
     this.client = client;
     return client;

@@ -78,7 +78,7 @@ export class SdkCreemGateway implements CreemGateway {
 
   async createWebhook(apiKey: string, target: { url: string } | { cli: true }): Promise<{ id: string; secret: string | null }> {
     const webhook = await this.client(apiKey).webhooks.create({
-      name: "arctic-express",
+      name: "sliding-doors",
       events: [...WATCHED_EVENTS],
       ...("url" in target ? { url: target.url, deliveryMode: "http" } : { deliveryMode: "cli" }),
     });

@@ -33,7 +33,7 @@ export class KillerWatch {
     private readonly publicUrl?: string,
     sdk?: Pick<Keenable, "monitors">,
   ) {
-    this.sdk = sdk ?? new Keenable({ apiKey, clientSource: "arctic-express" });
+    this.sdk = sdk ?? new Keenable({ apiKey, clientSource: "sliding-doors" });
   }
 
   /** Creates (or, being idempotent, finds again) one monitor per verdict. */
