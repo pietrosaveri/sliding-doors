@@ -1,0 +1,417 @@
+{
+ "name": "Sample startup",
+ "twins": [
+  {
+   "name": "SeizeLog",
+   "url": null,
+   "status": "dead",
+   "startYear": 2014,
+   "endYear": 2017,
+   "similarity": "Sample twin (made up for development)",
+   "evidence": []
+  },
+  {
+   "name": "EpiNote",
+   "url": null,
+   "status": "dead",
+   "startYear": 2016,
+   "endYear": 2020,
+   "similarity": "Sample twin (made up for development)",
+   "evidence": []
+  },
+  {
+   "name": "CalmTrack",
+   "url": null,
+   "status": "pivoted",
+   "startYear": 2015,
+   "endYear": 2017,
+   "similarity": "Sample twin (made up for development)",
+   "evidence": []
+  },
+  {
+   "name": "SpellBook",
+   "url": null,
+   "status": "dead",
+   "startYear": 2018,
+   "endYear": 2019,
+   "similarity": "Sample twin (made up for development)",
+   "evidence": []
+  },
+  {
+   "name": "NeuroDiary",
+   "url": null,
+   "status": "alive",
+   "startYear": 2017,
+   "endYear": null,
+   "similarity": "Sample twin (made up for development)",
+   "evidence": []
+  },
+  {
+   "name": "AuraBook",
+   "url": null,
+   "status": "acquired",
+   "startYear": 2016,
+   "endYear": null,
+   "similarity": "Sample twin (made up for development)",
+   "evidence": []
+  }
+ ],
+ "killers": [
+  {
+   "twin": "SeizeLog",
+   "category": "nobody_pays",
+   "explanation": "Users wouldn't pay for reports.",
+   "diedAround": null,
+   "evidence": []
+  },
+  {
+   "twin": "EpiNote",
+   "category": "no_distribution_channel",
+   "explanation": "Clinics never adopted it.",
+   "diedAround": null,
+   "evidence": []
+  },
+  {
+   "twin": "CalmTrack",
+   "category": "market_not_ready",
+   "explanation": "Too few users per condition.",
+   "diedAround": null,
+   "evidence": []
+  },
+  {
+   "twin": "SpellBook",
+   "category": "ran_out_of_money",
+   "explanation": "No funding after the beta.",
+   "diedAround": null,
+   "evidence": []
+  }
+ ],
+ "whyNow": [
+  {
+   "twin": "SeizeLog",
+   "category": "nobody_pays",
+   "indicator": "sample",
+   "then": {
+    "asOf": "2018-01-01",
+    "evidence": []
+   },
+   "now": {
+    "evidence": []
+   },
+   "verdict": "weaker",
+   "explanation": "Sample verdict."
+  },
+  {
+   "twin": "EpiNote",
+   "category": "no_distribution_channel",
+   "indicator": "sample",
+   "then": {
+    "asOf": "2018-01-01",
+    "evidence": []
+   },
+   "now": {
+    "evidence": []
+   },
+   "verdict": "still_alive",
+   "explanation": "Sample verdict."
+  },
+  {
+   "twin": "CalmTrack",
+   "category": "market_not_ready",
+   "indicator": "sample",
+   "then": {
+    "asOf": "2018-01-01",
+    "evidence": []
+   },
+   "now": {
+    "evidence": []
+   },
+   "verdict": "gone",
+   "explanation": "Sample verdict."
+  },
+  {
+   "twin": "SpellBook",
+   "category": "ran_out_of_money",
+   "indicator": "sample",
+   "then": {
+    "asOf": "2018-01-01",
+    "evidence": []
+   },
+   "now": {
+    "evidence": []
+   },
+   "verdict": "gone",
+   "explanation": "Sample verdict."
+  }
+ ],
+ "curves": [
+  {
+   "twin": "SeizeLog",
+   "status": "dead",
+   "month0": "2014-03-01",
+   "endMonth": 40,
+   "endTrust": "estimated",
+   "points": [
+    {
+     "month": 0,
+     "asOf": "2014-03-15T00:00:00Z",
+     "teamSize": 3,
+     "openJobs": 1,
+     "minPrice": 0,
+     "currency": null,
+     "tagline": "The free seizure log",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 12,
+     "asOf": "2015-03-15T00:00:00Z",
+     "teamSize": 6,
+     "openJobs": 2,
+     "minPrice": 0,
+     "currency": null,
+     "tagline": "Log seizures in two taps",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 24,
+     "asOf": "2016-03-15T00:00:00Z",
+     "teamSize": 6,
+     "openJobs": 0,
+     "minPrice": 299,
+     "currency": "\u20ac",
+     "tagline": "Premium reports for your neurologist",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 36,
+     "asOf": "2017-03-15T00:00:00Z",
+     "teamSize": 4,
+     "openJobs": 0,
+     "minPrice": 0,
+     "currency": null,
+     "tagline": "Free forever",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    }
+   ]
+  },
+  {
+   "twin": "EpiNote",
+   "status": "dead",
+   "month0": "2016-01-01",
+   "endMonth": 58,
+   "endTrust": "estimated",
+   "points": [
+    {
+     "month": 0,
+     "asOf": "2016-01-15T00:00:00Z",
+     "teamSize": 5,
+     "openJobs": 2,
+     "minPrice": 0,
+     "currency": null,
+     "tagline": "Your epilepsy notebook",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 12,
+     "asOf": "2017-01-15T00:00:00Z",
+     "teamSize": 9,
+     "openJobs": 4,
+     "minPrice": 0,
+     "currency": null,
+     "tagline": "Trusted by 10,000 families",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 30,
+     "asOf": "2018-07-15T00:00:00Z",
+     "teamSize": 12,
+     "openJobs": 1,
+     "minPrice": 499,
+     "currency": "\u20ac",
+     "tagline": "Clinics: get your patients' diaries",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 48,
+     "asOf": "2020-01-15T00:00:00Z",
+     "teamSize": 5,
+     "openJobs": 0,
+     "minPrice": 499,
+     "currency": "\u20ac",
+     "tagline": "Thank you for six years",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    }
+   ]
+  },
+  {
+   "twin": "CalmTrack",
+   "status": "pivoted",
+   "month0": "2015-06-01",
+   "endMonth": 30,
+   "endTrust": "estimated",
+   "points": [
+    {
+     "month": 0,
+     "asOf": "2015-06-15T00:00:00Z",
+     "teamSize": 4,
+     "openJobs": 1,
+     "minPrice": 199,
+     "currency": "\u20ac",
+     "tagline": "Track triggers, not just seizures",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 18,
+     "asOf": "2016-12-15T00:00:00Z",
+     "teamSize": 4,
+     "openJobs": 0,
+     "minPrice": 99,
+     "currency": "\u20ac",
+     "tagline": "Now for migraines too",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    }
+   ]
+  },
+  {
+   "twin": "SpellBook",
+   "status": "dead",
+   "month0": "2018-09-01",
+   "endMonth": 22,
+   "endTrust": "estimated",
+   "points": [
+    {
+     "month": 0,
+     "asOf": "2018-09-15T00:00:00Z",
+     "teamSize": 2,
+     "openJobs": 0,
+     "minPrice": 0,
+     "currency": null,
+     "tagline": "A diary that predicts your bad days",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 12,
+     "asOf": "2019-09-15T00:00:00Z",
+     "teamSize": 2,
+     "openJobs": 0,
+     "minPrice": 0,
+     "currency": null,
+     "tagline": "Beta",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    }
+   ]
+  },
+  {
+   "twin": "NeuroDiary",
+   "status": "alive",
+   "month0": "2017-02-01",
+   "endMonth": null,
+   "points": [
+    {
+     "month": 0,
+     "asOf": "2017-02-15T00:00:00Z",
+     "teamSize": 4,
+     "openJobs": 1,
+     "minPrice": 499,
+     "currency": "\u20ac",
+     "tagline": "The diary neurologists recommend",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 18,
+     "asOf": "2018-08-15T00:00:00Z",
+     "teamSize": 11,
+     "openJobs": 3,
+     "minPrice": 499,
+     "currency": "\u20ac",
+     "tagline": "Now with caregiver sharing",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 36,
+     "asOf": "2020-02-15T00:00:00Z",
+     "teamSize": 20,
+     "openJobs": 5,
+     "minPrice": 799,
+     "currency": "\u20ac",
+     "tagline": "Covered by insurers in Germany",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 60,
+     "asOf": "2022-02-15T00:00:00Z",
+     "teamSize": 35,
+     "openJobs": 6,
+     "minPrice": 799,
+     "currency": "\u20ac",
+     "tagline": "Trusted by 300 clinics",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    }
+   ]
+  },
+  {
+   "twin": "AuraBook",
+   "status": "acquired",
+   "month0": "2016-08-01",
+   "endMonth": null,
+   "points": [
+    {
+     "month": 0,
+     "asOf": "2016-08-15T00:00:00Z",
+     "teamSize": 6,
+     "openJobs": 2,
+     "minPrice": 0,
+     "currency": null,
+     "tagline": "Seizure diary + medication reminders",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 24,
+     "asOf": "2018-08-15T00:00:00Z",
+     "teamSize": 14,
+     "openJobs": 4,
+     "minPrice": 399,
+     "currency": "\u20ac",
+     "tagline": "Family plan",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    },
+    {
+     "month": 48,
+     "asOf": "2020-08-15T00:00:00Z",
+     "teamSize": 18,
+     "openJobs": 2,
+     "minPrice": 399,
+     "currency": "\u20ac",
+     "tagline": "AuraBook is joining a larger health group",
+     "trust": "reported",
+     "source": "https://example.com/sample"
+    }
+   ]
+  }
+ ],
+ "compare": {
+  "ourMonth": 2,
+  "ourMinPrice": 900,
+  "closestTwin": "EpiNote",
+  "rows": []
+ },
+ "growthPct": null
+}

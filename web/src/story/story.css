@@ -1,0 +1,168 @@
+/* The scroll story: a pinned 3D stage with chapters scrolling over it. */
+html:has(.story),
+#root:has(.story) {
+  height: auto;
+  overflow: visible;
+}
+
+body:has(.story) {
+  margin: 0;
+  height: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: #eef1e8;
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  color: #2b3440;
+}
+
+.story {
+  position: relative;
+}
+
+.story-stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  width: 100%;
+}
+
+.story-chapters {
+  position: relative;
+  margin-top: -100vh;
+  pointer-events: none;
+}
+
+.chapter {
+  position: relative;
+}
+
+.chapter-pin {
+  height: calc(100% - 60vh);
+}
+
+.chapter-card {
+  position: sticky;
+  top: 18vh;
+  max-width: 420px;
+  margin-left: max(24px, 6vw);
+  padding: 22px 24px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 30px rgba(43, 52, 64, 0.12);
+  pointer-events: auto;
+}
+
+.chapter-hero .chapter-card {
+  top: 30vh;
+}
+
+.chapter-card h1 {
+  margin: 4px 0 10px;
+  font-size: clamp(28px, 4vw, 44px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.chapter-card h2 {
+  margin: 0 0 8px;
+  font-size: 26px;
+  letter-spacing: -0.01em;
+}
+
+.chapter-card p {
+  margin: 6px 0;
+  line-height: 1.45;
+}
+
+.chapter-card .eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f2a03d;
+}
+
+.chapter-card .muted {
+  color: #6b7280;
+  font-size: 14px;
+}
+
+.story-hud {
+  position: absolute;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.story-month {
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: rgba(43, 52, 64, 0.85);
+  font-variant-numeric: tabular-nums;
+}
+
+.story-sample {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff3c4;
+  color: #6b5a1e;
+}
+
+.train-label {
+  white-space: nowrap;
+  padding: 4px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 4px 12px rgba(43, 52, 64, 0.15);
+  font: 12px/1.3 "Inter", system-ui, sans-serif;
+  color: #2b3440;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+
+.train-label b {
+  display: block;
+}
+
+.train-label span {
+  display: block;
+  color: #6b7280;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.train-label.future_win {
+  border: 2px solid #3fa66b;
+}
+
+.train-label.future_lose {
+  border: 2px solid #d64545;
+}
+
+.train-label .dead {
+  color: #d64545;
+  font-weight: 600;
+}
+
+.story-loading {
+  display: grid;
+  place-items: center;
+  height: 100vh;
+  font: 16px system-ui, sans-serif;
+  color: #6b7280;
+}
+
+@media (max-width: 640px) {
+  .chapter-card {
+    margin: 0 16px;
+    max-width: none;
+  }
+}
