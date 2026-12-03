@@ -32,6 +32,7 @@ const { app, watcher, dealmaker, ticketDesk } = createApp({
   killerWatch,
   agentDesk,
   ticketTtlHours: config.TICKET_TTL_HOURS,
+  autoAcceptInvites: config.AUTO_ACCEPT_INVITES,
   platformWebhookSecret: platform.webhookSecret,
 });
 

@@ -105,7 +105,7 @@ export function Investors({ id }: { id: string }) {
   };
 
   return (
-    <Page title="Investors" lead="Investors whose thesis your verified revenue matches. Send a ticket and get an answer within 7 days: a no keeps the fare spent, only silence gives it back.">
+    <Page title="Investors" lead="Investors whose thesis your verified revenue matches. Invite one with a ticket and they board straight away.">
       {wallet && <WalletStrip wallet={wallet} founder id={id} />}
 
       <Section title={`Ready to invite · ${ready.length}`} note={fare ? `Your verified numbers meet their thesis. Your next ticket will use ${fare}.` : "Your verified numbers meet their thesis."}>
@@ -118,7 +118,7 @@ export function Investors({ id }: { id: string }) {
         </Section>
       )}
 
-      <Section title="Your tickets" note="Cream: an investor asked to board. Blue: you invited them.">
+      <Section title="Your tickets" note="Blue: you invited them. Cream: an investor asked to board.">
         {!tickets ? (
           <Loading />
         ) : !tickets.length ? (
@@ -148,7 +148,7 @@ export function WalletStrip({ wallet, founder, id }: { wallet: Wallet; founder: 
   const base = founder ? `/startups/${id}` : `/investors/${id}`;
   const left = wallet.allowance.included - wallet.allowance.used;
   return (
-    <Section title="Your tickets this month" note={`Each ticket buys an answer within 7 days. ${founder ? "Earned tickets are used first, then" : "First"} your monthly allowance, then credits.`}>
+    <Section title="Your tickets this month" note={`${founder ? "Each invitation uses one ticket: earned tickets first, then" : "Each ticket uses first"} your monthly allowance, then credits.`}>
       <div className="wallet">
         <Ticket3DCard
           invite={founder}

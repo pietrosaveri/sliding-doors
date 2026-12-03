@@ -108,6 +108,18 @@ describe("ticket model v2", () => {
     expect(() => stampTicket(res.json.ticket, "invest", Date.now(), { id: "deal", amount: 500 })).toThrow(/boarded/);
   });
 
+  it("accepts an invite for the investor at once with autoAcceptInvites, spending the fare", async () => {
+    api = createApp({ store, creem: gateway, keenable: new KeenableClient(), llm: null, creemMode: "test", requireActor: true, agentDesk: desk, ticketTtlHours: 2, autoAcceptInvites: true });
+    const res = await invite();
+    expect(res.status).toBe(200);
+    expect(res.json.match.status).toBe("matched");
+    expect(res.json.ticket).toMatchObject({ status: "boarded", direction: "startup_to_investor", paidWith: "allowance" });
+    expect(res.json.ticket.stamps.map((s: { action: string }) => s.action)).toEqual(["invite", "accept"]);
+    expect(events("matched")).toHaveLength(1);
+    expect((await answerInvite(true)).status).toBe(409);
+    expect((await invite()).status).toBe(409);
+  });
+
   it("checks the actor, direction, verified traction and thesis before spending", async () => {
     const picky = addInvestor({ minMrr: 500 });
     expect((await invite(picky)).status).toBe(409);

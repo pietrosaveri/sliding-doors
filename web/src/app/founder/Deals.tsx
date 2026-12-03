@@ -56,7 +56,7 @@ export function Deals({ id }: { id: string }) {
                 <div className="deal-note">
                   <p>
                     {waiting.length
-                      ? `${waiting.length} investor${waiting.length > 1 ? "s" : ""} already match your verified numbers: ${waiting.map((m) => nameOf(m.investorId)).join(", ")}. Send a ticket; when they say yes, they're on board.`
+                      ? `${waiting.length} investor${waiting.length > 1 ? "s" : ""} already match your verified numbers: ${waiting.map((m) => nameOf(m.investorId)).join(", ")}. Invite them from the Investors page: they board straight away.`
                       : "No investor's thesis matches your verified numbers yet. It updates with every sale."}
                   </p>
                   <a className="btn btn-dark btn-sm" href="#/app/investors">

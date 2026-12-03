@@ -50,6 +50,8 @@ export interface AppDeps {
   agentDesk?: AgentDesk | null;
   platformWebhookSecret?: string | null;
   ticketTtlHours?: number;
+  /** A startup's invitation is accepted for the investor as soon as it is sent (investors don't answer in the app). Off unless set. */
+  autoAcceptInvites?: boolean;
   newSandbox?: () => Promise<Sandbox>;
   /** Enable once the UI sends X-Actor. Defaults to REQUIRE_ACTOR=true in the environment. */
   requireActor?: boolean;
@@ -253,7 +255,7 @@ export function createApp(deps: AppDeps) {
     );
   });
 
-  registerTicketRoutes(app, store, ticketDesk, deps.agentDesk ?? null, deps.creemMode === "test");
+  registerTicketRoutes(app, store, ticketDesk, deps.agentDesk ?? null, deps.creemMode === "test", deps.autoAcceptInvites ?? false);
 
   // ---------- deals (Dealmaker) ----------
 

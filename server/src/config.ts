@@ -2,6 +2,8 @@ import { z } from "zod";
 import { DEFAULT_TICKET_TTL_HOURS } from "./domain/ticket.js";
 
 const Env = z.object({
+  /** Investors don't answer in the app: a startup's invitation is accepted as soon as it is sent. Set to "false" to let investors answer. */
+  AUTO_ACCEPT_INVITES: z.enum(["true", "false"]).default("true").transform((v) => v === "true"),
   TICKET_TTL_HOURS: z.coerce.number().positive().default(DEFAULT_TICKET_TTL_HOURS),
   PORT: z.coerce.number().default(8787),
   DATABASE_PATH: z.string().default("../.data/app.db"),

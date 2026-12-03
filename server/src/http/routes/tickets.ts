@@ -15,7 +15,7 @@ const RespondToIntro = Investor.extend({ accept: z.boolean() });
 const RespondToInvite = Startup.extend({ accept: z.boolean() });
 const SeasonCheckout = z.object({ plan: z.literal("season") });
 
-export function registerTicketRoutes(app: Hono, store: Store, tickets: TicketDesk, desk: AgentDesk | null, demo: boolean): void {
+export function registerTicketRoutes(app: Hono, store: Store, tickets: TicketDesk, desk: AgentDesk | null, demo: boolean, autoAcceptInvites = false): void {
   app.post("/api/investors/:id/intro", async (c) => {
     const { startupId } = Startup.parse(await c.req.json());
     const { match, ticket } = await tickets.send(c.req.param("id"), startupId, "investor_to_startup");
@@ -30,7 +30,10 @@ export function registerTicketRoutes(app: Hono, store: Store, tickets: TicketDes
 
   app.post("/api/startups/:id/invite", async (c) => {
     const { investorId } = Investor.parse(await c.req.json());
-    const { match, ticket } = await tickets.send(investorId, c.req.param("id"), "startup_to_investor");
+    const startupId = c.req.param("id");
+    const sent = await tickets.send(investorId, startupId, "startup_to_investor");
+    // With auto-accept, the investor says yes as soon as the invitation arrives: the fare is spent and the match is made.
+    const { match, ticket } = autoAcceptInvites && sent.ticket.status === "requested" ? tickets.respond(investorId, startupId, "startup_to_investor", true) : sent;
     return c.json({ match, ticket: ticketView(ticket) });
   });
 
