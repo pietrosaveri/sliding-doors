@@ -169,10 +169,10 @@ StartupSummary & {
     twinInvestors: TwinInvestorRow[] | null;
     curves: TwinCurves | null;          // as of the last research run (see /curves)
     verifiedRevenue: Record<string /* twin name */, TrustMrrProfile | null> | null; // null value = twin not on TrustMRR
-    revenueHistory: Record<string /* twin name */, TwinRevenueHistory> | null;     // [planned, branch revenue-forecast] see "Research step revenue_history"
-    favors: Favor[] | null;             // [planned, branch revenue-forecast] what made each twin grow
-    favorsNow: FavorVerdict[] | null;   // [planned, branch revenue-forecast] is each market favor still available today
-    newFactors: NewFactor[] | null;     // [planned, branch revenue-forecast] new killers / favors in today's market
+    revenueHistory: Record<string /* twin name */, TwinRevenueHistory> | null;     // [live] see "Research step revenue_history"
+    favors: Favor[] | null;             // [live] what made each twin grow
+    favorsNow: FavorVerdict[] | null;   // [live] is each market favor still available today
+    newFactors: NewFactor[] | null;     // [live] new killers / favors in today's market
   };
   deals: Deal[];
   matches: Match[];                       // with investorName
@@ -230,7 +230,7 @@ Job `status`: `queued | running | done | failed`. Step `status`: `queued | runni
 ```
 - `trust`: `verified` (payment-provider revenue) · `filed` (official filings) · `reported` (the company's own pages) · `estimated` (our approximation). Points read from the twins' own sites are `reported`. Twins listed on [TrustMRR](https://trustmrr.com) add one `verified` point per month (up to the last 12 months) with `revenue` in **USD cents** as their payment provider recorded it; `verifiedRevenue.provider` names that provider (`Stripe`, `Creem`, …). Show the provider and link `verifiedRevenue.url`. Website points have `revenue: null`.
 - **Research step `verified_revenue`** (between `history` and `curves`): looks each twin up on TrustMRR's public pages (no key) and keeps a profile only when it is the same company (same website or name). Stored as `research.verifiedRevenue`; event `verified_revenue_found { count, names }`.
-- **[planned, branch `revenue-forecast`] Research step `revenue_history`** (after `verified_revenue`): each twin's revenue **month by month from its start to its end (or today)**, every month labelled with how far it can be trusted. Stored as `research.revenueHistory`; event `revenue_history_ready { count, names }`. Sources, in order of trust:
+- **[live] Research step `revenue_history`** (after `verified_revenue`): each twin's revenue **month by month from its start to its end (or today)**, every month labelled with how far it can be trusted. Stored as `research.revenueHistory`; event `revenue_history_ready { count, names }`. Sources, in order of trust:
   - `verified`: monthly revenue from the twin's TrustMRR page, plus older months from archived copies of it (Keenable Time Machine);
   - verified totals (`checkpoints`): all-time revenue on the live page and on each archived copy; a stretch of months must add up to the difference between two totals;
   - `reported`: dated figures published on the web (MRR, ARR, a month's or a year's revenue), kept only when the quote is on the retrieved page, contains the number and names the twin;
@@ -263,7 +263,7 @@ interface TwinRevenueHistory {
 - `priceGapPct`: our lowest launched price vs theirs at that month, in percent (`+` = we charge more); currencies aren't converted.
 - `closestTwin`: the twin with the smallest price gap; `null` when no prices compare.
 
-**[planned, branch `revenue-forecast`] Favors, favors now, new factors.** Research steps after `why_now`, same evidence rules as killers (a quote on a retrieved page, or dropped):
+**[live] Favors, favors now, new factors.** Research steps after `why_now`, same evidence rules as killers (a quote on a retrieved page, or dropped):
 ```ts
 interface Favor { twin: string; category: "distribution_channel" | "willingness_to_pay" | "pricing" | "market_timing" | "regulation" | "weak_competition" | "technology" | "funding" | "team";
                   explanation: string; helpedAround: string | null /* ISO date */; evidence: Evidence[] }  // up to 3 per twin, dead twins too
@@ -273,7 +273,7 @@ interface NewFactor { kind: "killer" | "favor"; category: string; explanation: s
 ```
 `funding` and `team` were the twin's own (shown, not checked or scored), like `team` and `ran_out_of_money` for killers. Events `favors_found { count }`, `favors_now_ready { verdicts }`, `new_factors_found { killers, favors }`.
 
-**[planned, branch `revenue-forecast`] `GET /startups/:id/forecast`** → our revenue over the next 12 months, **by analogy with the twins** (`agents/forecast.ts`). Pure computation, instant, no model call; founder or a matched investor (`403` otherwise); `409` before the `revenue_history` step. How it works:
+**[live] `GET /startups/:id/forecast`** → our revenue over the next 12 months, **by analogy with the twins** (`agents/forecast.ts`). Pure computation, instant, no model call; founder or a matched investor (`403` otherwise); `409` before the `revenue_history` step. How it works:
 1. `ourLevel`: our CREEM-verified monthly revenue now (average of the last 3 full months, or this month's run rate in the first month); `null` before the first sale (no bands).
 2. Each twin with a revenue history is matched **by size**: the month its revenue was closest to ours, on the way up when possible. What it did over the next 12 months, applied to our level, is one future (`analogs[].path`); a twin that closed goes to zero (`closesAfter`).
 3. Each future is weighted by size fit × data quality (verified 1, reported 0.8, interpolated 0.5, launch ramp 0.3, flat average 0.15) × relevance today: each killer or favor of that twin that still holds ×1.5, gone ×0.5; each new killer adds 25% to the twins that failed, each new favor to those that survived. `reasons` says why, in plain words.
@@ -552,10 +552,10 @@ The UI should ignore event types it doesn't know.
 | [live] `research_step` | `{ jobId, step, status: "running" \| "done" \| "skipped" \| "failed", detail?, error? }` | startup | Progress |
 | [live] `research_done` | `{ jobId, status: "done" \| "failed", error }` | startup | Refetch `/startups/:id` |
 | [live] `history_progress` | `{ twin, done, total, snapshots?, skipped?, error? }` | startup | Progress per twin |
-| [planned] `revenue_history_ready` (branch `revenue-forecast`) | `{ count, names }` | startup | Twins' revenue curves ready |
-| [planned] `favors_found` (branch `revenue-forecast`) | `{ count }` | startup | Green markers on the twins' tracks |
-| [planned] `favors_now_ready` (branch `revenue-forecast`) | `{ verdicts: { twin, category, verdict }[] }` | startup | Favor signals light up |
-| [planned] `new_factors_found` (branch `revenue-forecast`) | `{ killers, favors }` | startup | New signals along our track |
+| [live] `revenue_history_ready` | `{ count, names }` | startup | Twins' revenue curves ready |
+| [live] `favors_found` | `{ count }` | startup | Green markers on the twins' tracks |
+| [live] `favors_now_ready` | `{ verdicts: { twin, category, verdict }[] }` | startup | Favor signals light up |
+| [live] `new_factors_found` | `{ killers, favors }` | startup | New signals along our track |
 | [live] `backtest_step` / `backtest_done` | same as `research_step` / `research_done` | — | Backtest progress |
 | [live] `real_deals_ready` | `{ fund, deals: number }` | investor | Departure board updates |
 | [live] `real_deals_failed` | `{ fund, error }` (generic error) | investor | Keep previous board; offer retry |

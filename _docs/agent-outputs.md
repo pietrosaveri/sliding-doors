@@ -7,7 +7,7 @@ What each backend agent does, when it runs, and what it gives back, as of 3 Dec 
 | Agent | Owner | Does | Runs | Uses |
 |---|---|---|---|---|
 | [Scout](#scout) | Pietro | Twins, what killed them, whether those causes still hold, the twins' pages over time | Before the demo (minutes) | Keenable search, Time Machine, Claude |
-| [Forecast](#forecast) | Sebastiano (branch) | Our revenue for the next 12 months by analogy with the twins, weighted by what still holds today | Instantly, from stored research | none |
+| [Forecast](#forecast) | Sebastiano | Our revenue for the next 12 months by analogy with the twins, weighted by what still holds today | Instantly, from stored research | none |
 | [Curves and compare](#curves-and-compare) | Pietro | The twins' growth over time; us vs the twins at the same age | Instantly, from stored data | none |
 | [Backtester](#backtester) | Pietro | Replays the method on a real company as of a past date | Before the demo (minutes) | Keenable, Claude |
 | [Launcher](#launcher) | Pietro | Price tiers learned from the twins, created as real CREEM products | Before the demo | Keenable, Claude, CREEM |
@@ -101,7 +101,7 @@ Each twin's own website as Keenable's Time Machine captured it over the years: h
 
 ### Twins' revenue history
 
-*On the `revenue-forecast` branch, not merged yet.* Each twin's revenue month by month, from its start to its end (or today). It builds on TrustMRR (`verified_revenue`) and fills the rest from archived pages and the web.
+Each twin's revenue month by month, from its start to its end (or today). It builds on TrustMRR (`verified_revenue`) and fills the rest from archived pages and the web.
 
 | Kind of month | Where it comes from | Trust |
 |---|---|---|
@@ -121,7 +121,7 @@ Quality depends on how much the twins' founders published: build-in-public found
 
 ### Favors, favors now, new factors
 
-*On the `revenue-forecast` branch.* The other half of the twins' stories, and what changed since.
+The other half of the twins' stories, and what changed since.
 
 - **Favors**: what made each twin grow, dead ones included (they grew before they died): a distribution channel that worked, customers willing to pay, a pricing model that fit, market timing, a regulatory tailwind, weak competition, an enabling technology, funding, the team. Up to 3 per twin, each with quotes.
 - **Favors now**: for each favor that is a market condition (not `funding` or `team`), the same then-vs-now check Why now does for killers: `still_available`, `weaker`, `gone` or `unclear` (forced when either side has no grounded quote).
@@ -155,7 +155,7 @@ These track team size and price, **not revenue**: present them as "reported" or 
 
 ## Forecast
 
-*On the `revenue-forecast` branch.* Our revenue for the next 12 months, by analogy with the twins (`GET /startups/:id/forecast`, `agents/forecast.ts`). It is computed, not generated: no model call, and the same research always gives the same forecast.
+Our revenue for the next 12 months, by analogy with the twins (`GET /startups/:id/forecast`, `agents/forecast.ts`). It is computed, not generated: no model call, and the same research always gives the same forecast.
 
 1. **Our level**: our CREEM-verified monthly revenue now.
 2. **One future per twin**: the month each twin was our size (on the way up when possible); what it did over the next 12 months, applied to our level. A twin that closed goes to zero.
