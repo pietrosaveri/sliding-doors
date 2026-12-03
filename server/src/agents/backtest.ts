@@ -35,7 +35,7 @@ export interface BacktestResult {
     verdicts: { twin: string; category: string; verdict: WhyNowVerdict["verdict"] }[];
   };
   actual: { outcome: Outcome; explanation: string; evidence: Evidence[] };
-  /** null when the prediction (medium risk) or the outcome (unknown) can't be scored. */
+  /** null when the prediction (medium risk, or no sourced verdict) or the outcome (unknown) can't be scored. */
   correct: boolean | null;
   limitations: string[];
   ranAt: number;
@@ -48,7 +48,7 @@ const MAX_KILLERS = 4;
 const LIMITATIONS = [
   "Searches are restricted to pages published and captured before the date, but Claude's own knowledge isn't; prompts tell it to use only the results.",
   "One company per case: a single replay shows the method can work, not how often it does.",
-  "Medium risk and unknown outcomes are not scored.",
+  "Medium risk, predictions without any sourced why-now verdict, and unknown outcomes are not scored.",
   `At most ${MAX_KILLERS} causes are checked, the most important of each twin first.`,
 ];
 
@@ -106,7 +106,7 @@ export class Backtester {
         verdicts: verdicts.map((v) => ({ twin: v.twin, category: v.category, verdict: v.verdict })),
       },
       actual,
-      correct: score(risk, actual.outcome),
+      correct: scoreReplay(risk, verdicts, actual.outcome),
       limitations: LIMITATIONS,
       ranAt: Date.now(),
     };
@@ -148,6 +148,15 @@ function interleave<T>(lists: T[][]): T[] {
   const out: T[] = [];
   for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]!);
   return out;
+}
+
+/**
+ * Scores a replay. With no sourced why-now verdict the risk is "high" only by
+ * policy (B04), not by evidence, so it isn't scored.
+ */
+export function scoreReplay(risk: RiskLevel, verdicts: readonly { verdict: WhyNowVerdict["verdict"]; insufficientEvidence?: boolean }[], outcome: Outcome): boolean | null {
+  const grounded = verdicts.some((v) => v.verdict !== "unclear" && !v.insufficientEvidence);
+  return grounded ? score(risk, outcome) : null;
 }
 
 /** High risk is right when the company died or pivoted; low risk when it survived or was bought. */

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { score } from "../../src/agents/backtest.js";
+import { score, scoreReplay } from "../../src/agents/backtest.js";
 import { buildCurves, compareWithTwins, lowestPrice, monthsBetween, parsePrice } from "../../src/agents/curves.js";
 import { twinPriceHistory } from "../../src/agents/launcher.js";
 import { ResearchPipeline } from "../../src/agents/research.js";
@@ -312,6 +312,12 @@ describe("Backtest scoring", () => {
     expect(score("low", "pivoted")).toBe(false);
     expect(score("medium", "dead")).toBeNull();
     expect(score("high", "unknown")).toBeNull();
+  });
+
+  it("doesn't score a high risk that rests on no sourced verdict (B04 policy)", () => {
+    expect(scoreReplay("high", [], "dead")).toBeNull();
+    expect(scoreReplay("high", [{ verdict: "unclear", insufficientEvidence: true }, { verdict: "unclear" }], "dead")).toBeNull();
+    expect(scoreReplay("high", [{ verdict: "still_alive" }, { verdict: "unclear", insufficientEvidence: true }], "dead")).toBe(true);
   });
 });
 
