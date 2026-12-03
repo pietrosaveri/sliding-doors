@@ -1,3 +1,4 @@
+import { ConflictError } from "../domain/errors.js";
 import { checkThesis, crossedThreshold } from "../domain/thesis.js";
 import { pendingIntro, type Ticket } from "../domain/ticket.js";
 import type { Traction } from "../domain/traction.js";
@@ -32,7 +33,7 @@ export class Matchmaker {
   /** True when asking for this intro is new (and so costs a fare); throws when it isn't allowed. */
   introIsNew(investorId: string, startupId: string): boolean {
     const match = this.requireMatch(investorId, startupId);
-    if (!match.matches) throw new Error("This startup doesn't match the investor's thesis");
+    if (!match.matches) throw new ConflictError("This startup doesn't match the investor's thesis");
     return match.status !== "intro_requested" && match.status !== "matched";
   }
 
@@ -56,7 +57,7 @@ export class Matchmaker {
   /** Founder's answer: yes puts the startup's stamp on the ticket, no returns it (the caller gives the credits back first). */
   respond(investorId: string, startupId: string, accept: boolean): { match: MatchRecord; ticket: Ticket | null } {
     const match = this.requireMatch(investorId, startupId);
-    if (match.status !== "intro_requested") throw new Error("No pending intro request");
+    if (match.status !== "intro_requested") throw new ConflictError("No pending intro request");
     const updated: MatchRecord = { ...match, status: accept ? "matched" : "declined" };
     this.store.saveMatch(updated);
     const refund = accept ? null : this.fareToRefund(investorId, startupId);
@@ -98,7 +99,7 @@ export class Matchmaker {
 
   private requireMatch(investorId: string, startupId: string): MatchRecord {
     const match = this.store.getMatch(investorId, startupId);
-    if (!match) throw new Error("No match between this investor and startup");
+    if (!match) throw new ConflictError("No match between this investor and startup: the startup needs verified traction first");
     return match;
   }
 }

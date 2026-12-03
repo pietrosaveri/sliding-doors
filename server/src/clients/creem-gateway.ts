@@ -14,6 +14,7 @@ export interface CreemGateway {
   createWebhook(apiKey: string, target: { url: string } | { cli: true }): Promise<{ id: string; secret: string | null }>;
   pendingEvents(apiKey: string, webhookId: string): Promise<{ id: string; body: string; signature?: string }[]>;
   ackEvent(apiKey: string, webhookId: string, eventId: string): Promise<void>;
+  createCheckout(apiKey: string, productId: string): Promise<{ checkoutUrl: string }>;
 }
 
 export const WATCHED_EVENTS = [
@@ -95,6 +96,12 @@ export class SdkCreemGateway implements CreemGateway {
 
   async ackEvent(apiKey: string, webhookId: string, eventId: string): Promise<void> {
     await this.client(apiKey).webhooks.acknowledgeEvent({ id: webhookId, eventId, acknowledgeWebhookEventRequestEntity: { statusCode: 200 } });
+  }
+
+  async createCheckout(apiKey: string, productId: string): Promise<{ checkoutUrl: string }> {
+    const checkout = await this.client(apiKey).checkouts.create({ productId });
+    if (!checkout.checkoutUrl) throw new Error(`CREEM returned no checkout URL for ${productId}`);
+    return { checkoutUrl: checkout.checkoutUrl };
   }
 
   private client(apiKey: string) {

@@ -221,6 +221,15 @@ export class Store {
     return rows.map((row) => this.toDeal(row));
   }
 
+  /** Every deal (any status) in which this investor is a split recipient, newest first. */
+  listDealsForInvestor(investorId: string): DealRecord[] {
+    const rows = this.rows<DealRow>(
+      "SELECT d.* FROM deals d WHERE EXISTS (SELECT 1 FROM deal_recipients r WHERE r.deal_id = d.id AND r.investor_id = ?) ORDER BY d.created_at DESC",
+      investorId,
+    );
+    return rows.map((row) => this.toDeal(row));
+  }
+
   addReceived(dealId: string, storeId: string, amount: number): void {
     this.db.prepare("UPDATE deal_recipients SET received = received + ? WHERE deal_id = ? AND store_id = ?").run(amount, dealId, storeId);
   }

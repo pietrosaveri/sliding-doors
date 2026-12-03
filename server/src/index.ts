@@ -21,7 +21,7 @@ const agentDesk = new AgentDesk(store, creem, (key) => creemClient(key, config.C
 
 const killerWatch = config.KEENABLE_API_KEY ? new KillerWatch(config.KEENABLE_API_KEY, store, config.PUBLIC_URL) : null;
 
-const { app, watcher } = createApp({
+const { app, watcher, dealmaker } = createApp({
   store,
   creem,
   keenable: new KeenableClient(config.KEENABLE_API_KEY),
@@ -38,8 +38,9 @@ serve({ fetch: app.fetch, port: config.PORT }, (info) => {
   console.log(`API on http://localhost:${info.port} (CREEM ${config.CREEM_MODE}, Keenable ${config.KEENABLE_API_KEY ? "key" : "keyless"}, Claude ${hasClaude ? "on" : "off"})`);
 });
 
-// Without a public URL, CREEM queues events for us; drain them every few seconds.
+// With a public URL, Keenable monitor results are also pulled once a minute, as a fallback to their webhooks.
 if (config.PUBLIC_URL && killerWatch) setInterval(() => void killerWatch.pollOnce().catch(() => console.error("Keenable monitor poll failed")), 60_000);
+// Without a public URL, CREEM queues events for us; drain them every few seconds.
 // Keenable monitors run daily at most, so their results are pulled once a minute.
 if (!config.PUBLIC_URL) {
   let running = false;
@@ -61,3 +62,16 @@ if (!config.PUBLIC_URL) {
     }
   }, 3000);
 }
+
+// A startup could delete its revenue split on CREEM; check active deals' splits once a minute
+// (in both delivery modes) and flag missing ones with a `split_missing` event.
+let checkingSplits = false;
+setInterval(async () => {
+  if (checkingSplits) return;
+  checkingSplits = true;
+  try {
+    await dealmaker.verifyAllSplits();
+  } finally {
+    checkingSplits = false;
+  }
+}, 60_000);

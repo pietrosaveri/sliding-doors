@@ -1,6 +1,8 @@
+import { ConflictError } from "../domain/errors.js";
 import type { CreemGateway } from "../clients/creem-gateway.js";
 import { payoutFor, repaymentState, splitRecipients, type DealTerms, type Participation, type Payment } from "../domain/deal.js";
 import type { DealRecord, Startup, Store } from "../store.js";
+import { codename } from "./matchmaker.js";
 
 /**
  * Dealmaker: turns an accepted offer into a CREEM revenue split on the
@@ -14,7 +16,7 @@ export class Dealmaker {
   ) {}
 
   async open(startup: Startup, terms: DealTerms, participants: Participation[], platform?: { storeId: string; sharePct: number }): Promise<DealRecord> {
-    if (this.store.listDeals(startup.id, "active").length > 0) throw new Error("This startup already has an active deal");
+    if (this.store.listDeals(startup.id, "active").length > 0) throw new ConflictError("This startup already has an active deal");
     const recipients = splitRecipients(terms, participants, platform);
     const split = await this.creem.createSplit(startup.creemApiKey, startup.creemStoreId, recipients, `Revenue share: ${terms.sharePct}% until ${terms.capMultiple}× repaid`);
     const investorByStore = new Map(participants.map((p) => [p.investor.storeId, p.investor.id]));
@@ -81,6 +83,59 @@ export class Dealmaker {
       }
     }
     return missing;
+  }
+
+  /**
+   * Split health check for every startup with an active deal (runs every minute).
+   * One startup's CREEM failing is logged and doesn't stop the others.
+   */
+  async verifyAllSplits(): Promise<number> {
+    let missing = 0;
+    for (const startup of this.store.listStartups()) {
+      if (this.store.listDeals(startup.id, "active").length === 0) continue;
+      try {
+        missing += (await this.verifySplits(startup)).length;
+      } catch (err) {
+        console.error(`Split check for ${startup.name} failed, retrying next minute: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return missing;
+  }
+
+  /**
+   * The investor's positions: one row per deal they take part in. `invested` is the
+   * amount stamped on their ticket; the startup's name shows only once matched.
+   */
+  portfolio(investorId: string) {
+    return this.store.listDealsForInvestor(investorId).map((deal) => {
+      const summary = this.summary(deal);
+      const own = summary.recipients.find((r) => r.investorId === investorId)!;
+      const startup = this.store.getStartup(deal.startupId);
+      const matched = this.store.getMatch(investorId, deal.startupId)?.status === "matched";
+      const stamp = this.store.getTicket(investorId, deal.startupId)?.stamps.find((s) => s.action === "invest" && s.ref === deal.id);
+      const investorShare = summary.recipients.filter((r) => r.investorId).reduce((s, r) => s + r.sharePct, 0);
+      const cap = own.cap ?? 0;
+      return {
+        dealId: deal.id,
+        startupId: deal.startupId,
+        codename: codename(deal.startupId),
+        ...(matched && startup ? { name: startup.name } : {}),
+        sharePct: own.sharePct,
+        invested: stamp?.amount ?? Math.round((deal.terms.amount * own.sharePct) / investorShare),
+        received: own.received,
+        cap,
+        progress: cap === 0 ? 1 : Math.min(own.received, cap) / cap,
+        status: deal.status,
+      };
+    });
+  }
+
+  /** Rehearsal reset for every startup (see reset). */
+  async resetAll(): Promise<{ deletedSplits: number; startups: number }> {
+    let deletedSplits = 0;
+    const startups = this.store.listStartups();
+    for (const startup of startups) deletedSplits += (await this.reset(startup)).deletedSplits;
+    return { deletedSplits, startups: startups.length };
   }
 
   /** Rehearsal reset: deletes live splits on CREEM, then the deals, and rewinds matches to "alerted". */

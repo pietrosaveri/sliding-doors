@@ -82,6 +82,8 @@ Owns: `src/http/auth.ts`, `src/clients/keenable-select.ts`, `src/agents/monitors
 
 ## Sebastiano: money path, CREEM and demo operations
 
+**Status 3 Dec:** B01, B05, B04 and X6 are built and tested offline; the split rule (whole percentages) was checked live. Left: B09 (needs the team's decision on how investors' money moves), F9, deploy with `PUBLIC_URL`, B06 CREEM live checks.
+
 | Order | Item | What | Notes |
 |---|---|---|---|
 | 1 | **B01** · Resume partially processed events | Durable per-step progress for sale events (payment → payouts → traction) and for credit grants in `agent-desk.ts` / `/webhooks/creem-platform`, so a failed step resumes without double counting. Tests: stats failure, split-deletion failure at the cap, credit-grant failure, duplicate delivery, checkout + subscription for one transaction | May need a table: `db.ts` is yours |

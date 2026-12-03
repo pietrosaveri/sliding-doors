@@ -1,3 +1,4 @@
+import { NotFoundError } from "../domain/errors.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Creem } from "creem";
 import { CreemError } from "creem/models/errors";
@@ -58,7 +59,7 @@ export class AgentDesk {
   }
 
   async checkoutFor(investorId: string): Promise<string> {
-    if (!this.store.getInvestor(investorId)) throw new Error("Unknown investor");
+    if (!this.store.getInvestor(investorId)) throw new NotFoundError("Unknown investor");
     const checkout = await this.sdk(this.platform.apiKey).checkouts.create({ productId: this.platform.creditsProductId, metadata: { investorId } });
     return checkout.checkoutUrl ?? "";
   }

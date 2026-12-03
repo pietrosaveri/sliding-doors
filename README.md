@@ -29,7 +29,9 @@ cd ../web && npm install && npm run dev     # UI
 
 Give investors credits (if they have none): `cd server && npm run credits`.
 
-Fire a live sale during the demo: `cd server && npm run buy -- <checkout-url>` (completes a CREEM test-card purchase).
+Fire a live sale during the demo: `POST /api/startups/:id/demo-sale` (the UI's button), or by hand `cd server && npm run buy -- <checkout-url>`. Both complete a CREEM test-card purchase in a headless browser, installed once with `npx playwright install chromium`.
+
+Rehearse again from a clean state: `POST /api/demo/reset` (removes splits, deals and tickets; keeps research, products, investors and credits).
 
 ## What each integration does
 

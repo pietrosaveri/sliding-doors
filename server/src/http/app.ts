@@ -26,6 +26,9 @@ import { registerResearchRoutes } from "./routes/research.js";
 import { claudeConductorFromEnv, registerVoiceRoutes } from "./routes/voice.js";
 import { register as registerMarketRoutes } from "./routes/market.js";
 import { ActorError, actorFor, actorMiddleware, anonymousStartup, canSeeStartup, eventFor, eventsFor } from "./auth.js";
+import { registerDemoRoutes } from "./routes/demo.js";
+import { testPurchase, type TestPurchase } from "../clients/test-card.js";
+import { ConflictError, NotFoundError } from "../domain/errors.js";
 
 export interface AppDeps {
   store: Store;
@@ -46,6 +49,8 @@ export interface AppDeps {
   newSandbox?: () => Promise<Sandbox>;
   /** Enable once the UI sends X-Actor. Defaults to REQUIRE_ACTOR=true in the environment. */
   requireActor?: boolean;
+  /** Pays a checkout with the test card for the demo-sale endpoint (defaults to a headless browser). */
+  purchase?: TestPurchase;
 }
 
 export function createApp(deps: AppDeps) {
@@ -66,6 +71,8 @@ export function createApp(deps: AppDeps) {
     if (err instanceof MissingResearchError) return c.json({ error: err.message }, 409);
     if (err instanceof z.ZodError) return c.json({ error: "Invalid request", issues: err.issues }, 400);
     if (err instanceof DealValidationError) return c.json({ error: err.message }, 400);
+    if (err instanceof ConflictError) return c.json({ error: err.message }, 409);
+    if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
     if (err instanceof UnauthorizedError) return c.json({ error: err.message }, 401);
     if (err instanceof InsufficientCreditsError) return c.json({ error: err.message }, 402);
     if (err instanceof KeenableError && err.isUnavailable) return c.json({ error: err.message, needs: "keenable" }, 503);
@@ -147,6 +154,7 @@ export function createApp(deps: AppDeps) {
 
   registerResearchRoutes(app, { store, keenable, llm, select: deps.select, creemMode: deps.creemMode, jobs, riskOf: riskFromWhyNow });
   registerVoiceRoutes(app, { store, keenable, model: () => (llm ? claudeConductorFromEnv() : null) });
+  registerDemoRoutes(app, { store, creem, dealmaker, purchase: deps.purchase ?? testPurchase });
 
   // ---------- killer watch (Keenable Monitors) ----------
 

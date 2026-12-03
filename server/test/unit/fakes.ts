@@ -66,6 +66,10 @@ export class FakeCreem implements CreemGateway {
   async ackEvent(apiKey: string, _webhookId: string, eventId: string) {
     this.queued.set(apiKey, (this.queued.get(apiKey) ?? []).filter((e) => e.id !== eventId));
   }
+  async createCheckout(_apiKey: string, productId: string) {
+    this.call("createCheckout");
+    return { checkoutUrl: `https://checkout.test/${productId}/${this.nextId++}` };
+  }
 }
 
 /** A CREEM webhook body for a paid subscription, based on the real captured payload. */

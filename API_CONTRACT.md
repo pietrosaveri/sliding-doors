@@ -162,7 +162,7 @@ For anonymous actors, research fields are also `null` when withheld by B02; this
 
 **[live] `POST /startups/:id/checkout`** body `{ productId }` → `{ checkoutUrl }`. A fresh checkout link for a launched tier (QR code / "buy" button).
 
-**[planned] `POST /startups/:id/demo-sale`** (Sebastiano) body `{ productId? }` → `202 { ok: true }`. The server pays a checkout with the test card; a `sale` event arrives on the stream ~5–15 s later. Without `productId`, uses the cheapest launched tier.
+**[live] `POST /startups/:id/demo-sale`** body `{ productId? }` → `202 { ok: true, productId, tier, price, checkoutUrl }`. The server pays a checkout with the test card in a headless browser, in the background. A `sale` event arrives on the stream ~5–15 s later. Without `productId`, it uses the cheapest launched tier. If the payment fails, a `demo_sale_failed` event comes instead. `browserMissing: true` means the server needs `npx playwright install chromium`. `checkoutUrl` is there so the sale can be paid by hand as a fallback (`npm run buy -- <checkoutUrl>`, or open it in a browser). `409` before launch or while a demo sale for this startup is still being paid; `404` for a product the startup doesn't sell.
 
 ### Research (Scout). Slow: precomputed before the demo
 
@@ -256,7 +256,7 @@ Secrets are never returned. `signals` keeps the newest 200 observations; `error`
 { status: MatchStatus; check: ThesisCheck; profile: AnonymousProfile; ticket: Ticket | null }[]
 ```
 
-**[live] `POST /investors/:id/intro`** body `{ startupId }` → `{ match: Match; ticket: Ticket | null }`. Charges the **10-credit** intro fare and issues the ticket (`requested`). `402` without credits. If the startup doesn't match the thesis it answers `500` today; [planned] this becomes `409` (Sebastiano). Asking twice charges once · event `intro_requested`
+**[live] `POST /investors/:id/intro`** body `{ startupId }` → `{ match: Match; ticket: Ticket | null }`. Charges the **10-credit** intro fare and issues the ticket (`requested`). `402` without credits. `409` when the startup doesn't match the thesis or has no verified traction yet. Asking twice charges once · event `intro_requested`
 
 **[live] `POST /startups/:id/intro/respond`** body `{ investorId, accept: boolean }` → `{ match: Match; ticket: Ticket | null }`. `accept: true` → ticket `boarded`, name revealed · event `matched`. `false` → ticket `returned`, fare refunded · event `intro_declined`
 
@@ -316,17 +316,17 @@ Weights must add up to 1; 1–9 investors; `platform` optional. → `201 Deal`. 
 [live] B05: CREEM split shares are **whole percentages, at least 1% each**. `sharePct` and `platform.sharePct` must be whole numbers. The investors' shares always add up to exactly `sharePct`. Each one is `sharePct × weight` rounded by largest remainder, e.g. 8% at 1/3 each gives `[3, 3, 2]`. The platform cut goes on top. `Deal.recipients[].sharePct` holds the rounded shares actually used. When the agreement can't be kept, the answer is `400 { error }` and no split is created; the message says what to change. Cases: a fractional %, fewer % points than investors (6% across 9), an investor whose stake rounds to 0%, the same CREEM store twice, more than 10 recipients, or more than 100% in total.
 [planned] B09: the `invest` stamp is the **pledged** amount. Opening a deal doesn't move or verify the investor's money; how capital moves is a pending team decision. Don't present it as money received.
 
-**[live] `POST /startups/:id/deals/verify`** → `{ missing: string[] }` (deal ids whose split was deleted)
+**[live] `POST /startups/:id/deals/verify`** → `{ missing: string[] }` (deal ids whose split was deleted). The server also runs this check for every startup once a minute.
 **[live] `POST /startups/:id/reset-deals`** → `{ deletedSplits: number }`. Rehearsal reset for one startup · event `demo_reset`
 
-**[planned] `GET /investors/:id/deals`** (Sebastiano) → the investor's positions:
+**[live] `GET /investors/:id/deals`** → the investor's positions, newest first, any status. That investor only (`403` for other actors). `sharePct` is this investor's whole-percent share of the split, `invested` the amount stamped on their ticket, and `cap` their part of the deal's cap. `progress` = received / cap (0–1). `404` for an unknown investor:
 ```json
 [ { "dealId": "...", "startupId": "...", "codename": "Fjord Line 98FB", "name": "Seizury Diary",
     "sharePct": 4, "invested": 500, "received": 120, "cap": 600, "progress": 0.2, "status": "active" } ]
 ```
 `name` is present only once matched.
 
-**[planned] `POST /demo/reset`** (Sebastiano) → `{ deletedSplits: number, startups: number }`. Resets deals, tickets and match progress for every startup; keeps research, products, investors and credits · event `demo_reset`
+**[live] `POST /demo/reset`** → `{ deletedSplits: number, startups: number }`. Resets deals, tickets and match progress for every startup: splits are removed on CREEM and matches go back to `alerted`. Keeps research, products, investors and credits; intro fares already paid are not refunded · one `demo_reset` event per startup. A demo-operator action: any actor (or none) may call it.
 
 ### Wallet and agents (CREEM Customer Credits)
 
@@ -392,8 +392,9 @@ The UI should ignore event types it doesn't know.
 | [live] `deal_opened` | `{ dealId, terms, splitId, recipients }` | startup | Branch lines appear |
 | [live] `split_payout` | `{ dealId, payouts: { storeId, investorId, amount }[] }`, [planned] + `estimated: true` (B09) | startup | Coins fly to stations (label as estimated) |
 | [live] `deal_repaid` | `{ dealId, repaid }` | startup | Branch decouples |
-| [live] `split_missing` | `{ dealId }` | startup | Warning |
+| [live] `split_missing` | `{ dealId }`, checked every minute | startup | Warning |
 | [live] `demo_reset` | `{ deletedSplits }` | startup | Reload state |
+| [live] `demo_sale_failed` | `{ productId, checkoutUrl, error, browserMissing }` | startup | Toast with the error; offer paying `checkoutUrl` by hand |
 | [live] `credits_granted` | `{ credits }` | investor | Wallet updates |
 | [live] `agent_query` | `{ results, credits }` | investor | — |
 | [live] `twins_found` | `{ count, names }` | startup | Ghost trains appear |
@@ -422,7 +423,7 @@ The UI's types are slightly behind the server. Add these fields (they're already
 - `FeedItem.ticket: Ticket | null`
 - `Deal.recipients[].cap: number | null`
 - `requestIntro` / `respondIntro` return `{ match, ticket }`, not only `{ match }`
-- Event types `credits_granted`, `agent_query`, `demo_reset` exist but aren't in `EVENT_TYPES`
+- Event types `credits_granted`, `agent_query`, `demo_reset`, `demo_sale_failed` exist but aren't in `EVENT_TYPES`
 
 ## Local data to develop against
 
