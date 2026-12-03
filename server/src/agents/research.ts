@@ -5,7 +5,7 @@ import { isMarketCause } from "../domain/deal.js";
 import { SkipStep, type StepContext } from "../jobs.js";
 import type { Startup, Store } from "../store.js";
 import { buildCurves, type TwinCurves } from "./curves.js";
-import { fillFromReferenceClass, RevenueHistorian, type TwinRevenueHistory } from "./revenue-history.js";
+import { addMeasuredVariability, fillFromReferenceClass, measureVariability, RevenueHistorian, type TwinRevenueHistory } from "./revenue-history.js";
 import { FactorScout, isMarketFavor, type Favor, type FavorVerdict, type NewFactor } from "./factors.js";
 import type { Llm } from "./llm.js";
 import { hasFallen, Scout, type Killer, type StartupBrief, type Twin, type TwinSnapshot, type WhyNowVerdict } from "./scout.js";
@@ -94,7 +94,7 @@ export class ResearchPipeline {
           break;
         case "revenue_fill":
           // No API calls: always recomputed from the twins with real figures.
-          await ctx.step(name, async () => this.revenueFill(startup), (r) => `${r.filled} twins estimated from the ${r.from} with data`);
+          await ctx.step(name, async () => this.revenueFill(startup), (r) => `${r.filled} twins estimated from the ${r.from} with data; variability ±${Math.round(r.sigma * 100)}% (${r.measured === null ? "default" : `measured ±${Math.round(r.measured * 100)}% on ${r.samples} real months${r.measured > r.sigma ? ", capped" : ""}`})`);
           break;
         case "curves":
           await ctx.step(name, async () => this.curves(startup), (c) => `${c.twins.length} curves`);
@@ -278,14 +278,16 @@ export class ResearchPipeline {
   }
 
   /** Twins with no revenue figure get an estimate from the typical curve of the twins with data (no API calls). */
-  async revenueFill(startup: Startup, now = new Date()): Promise<{ filled: number; from: number }> {
+  async revenueFill(startup: Startup, now = new Date()): Promise<{ filled: number; from: number; sigma: number; measured: number | null; samples: number }> {
     const twins = this.need<Twin[]>(startup, "twins");
     const histories = this.need<Record<string, TwinRevenueHistory>>(startup, "revenue_history");
     const killers = this.deps.store.getResearch<Killer[]>(startup.id, "killers") ?? [];
+    // Estimated months get the month-to-month variability measured on this market's real months.
     const filled = fillFromReferenceClass(twins, histories, killers, now);
-    this.save(startup, "revenue_history", filled);
+    const variability = measureVariability(filled, now);
+    this.save(startup, "revenue_history", addMeasuredVariability(filled, variability));
     const estimated = Object.values(filled).filter((h) => h.months.some((m) => m.basis === "reference_class")).length;
-    return { filled: estimated, from: Object.values(filled).filter((h) => h.months.length > 0).length - estimated };
+    return { filled: estimated, from: Object.values(filled).filter((h) => h.months.length > 0).length - estimated, sigma: variability.sigma, measured: variability.measuredSigma, samples: variability.samples };
   }
 
   /** Growth curves from the stored history and verified revenue (no API calls). */

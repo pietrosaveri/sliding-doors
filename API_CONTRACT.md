@@ -200,7 +200,7 @@ For anonymous actors, research fields are also `null` when withheld by B02; this
 
 These single-step calls block until done, and each one recomputes its step. For the UI and scripts, prefer `research/run`.
 
-**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"favors"|"favors_now"|"new_factors"|"history"|"verified_revenue"|"revenue_history"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
+**[live] `POST /startups/:id/research/run`** body `{ steps?: ("twins"|"killers"|"why_now"|"favors"|"favors_now"|"new_factors"|"history"|"verified_revenue"|"revenue_history"|"revenue_fill"|"curves"|"twin_investors")[], force?: boolean }` → `202 { jobId, job: Job }`. Runs the steps in this order in the background (all of them by default). A step whose result is already stored is `skipped` unless `force`. History resumes per twin; `twin_investors` is skipped without a Keenable key. If a run is already going for this startup, you get that job back instead of a second run. Progress: `research_step` events, then `research_done`. Then refetch `GET /startups/:id`.
 
 **[live] `GET /jobs/:jobId`** → `Job` (`404` after a server restart: jobs live in memory, results don't)
 ```json
@@ -239,15 +239,20 @@ Job `status`: `queued | running | done | failed`. Step `status`: `queued | runni
 interface TwinRevenueHistory {
   twin: string; status: Twin["status"]; currency: string /* "USD" from TrustMRR */; start: string | null; end: string | null; // YYYY-MM
   months: { month: string; revenue: number /* minor units */; trust: "verified" | "reported" | "estimated";
-            basis: "payment_provider" | "reported_figure" | "interpolated" | "average_of_total"; source: string | null }[];
+            basis: "payment_provider" | "reported_figure" | "interpolated" | "average_of_total" | "reference_class"; source: string | null;
+            smooth?: number /* estimated months: the smooth estimate before variability */ }[];
   checkpoints: { through: string /* YYYY-MM */; cumulative: number; observedAt: string | null; source: string }[];
   figures: { period: string /* YYYY-MM or YYYY */; kind: "mrr" | "arr" | "monthly_revenue" | "annual_revenue" | "total_to_date";
              amount: number; currency: string; url: string; quote: string; used: boolean /* false: not placed on the series */ }[];
   coverage: { verified: number; reported: number; estimated: number }; // months of each kind
   notes: string[]; // e.g. "2023-06: sources disagree (100,000 vs 8,000 USD a month); shown as their median."
+  variability?: { sigma: number; measuredSigma: number | null; samples: number; basis: "measured" | "capped" | "default" }; // given to estimated months (step revenue_fill)
 }
 ```
-  Show the trust of each month (e.g. solid line for verified, dashed for estimated) and the figures' quotes on hover. A twin with no figure at all has `months: []`.
+  Show the trust of each month (e.g. solid line for verified, dashed for estimated) and the figures' quotes on hover.
+- **[live] Research step `revenue_fill`** (after `revenue_history`, no API calls, always recomputed):
+  - a twin with no revenue figure gets an estimate from the twins with data: their typical curve (median revenue at each month of age) over its own lifetime; a twin that closed runs at half that level and fades to zero by its closure. Its months are `estimated` with basis `reference_class` and no source;
+  - estimated months (every basis but `payment_provider` / `reported_figure`) get the month-to-month variability measured on this market's real months: `variability.measuredSigma` is the spread of real consecutive months around their local trend (log scale); estimates get `sigma` = that spread capped at 30% (`basis: "capped"` when the cap applied; the twins mostly sell one-time purchases, which swing more than subscriptions), default 20% with fewer than 6 samples. Deterministic per twin and month; each stretch between verified totals still adds up; the smooth estimate stays in `smooth`. Verified and reported months are never changed.
 - `minPrice` is in minor units in the twin's own currency (not converted): `0` = only a free plan listed, `null` = no price found.
 - `endMonth` is mid-year of the twin's end year (so `endTrust: "estimated"`), and `null` for twins still alive. Twins with no captured history have no curve.
 
@@ -276,7 +281,7 @@ interface NewFactor { kind: "killer" | "favor"; category: string; explanation: s
 **[live] `GET /startups/:id/forecast`** → our revenue over the next 12 months, **by analogy with the twins** (`agents/forecast.ts`). Pure computation, instant, no model call; founder or a matched investor (`403` otherwise); `409` before the `revenue_history` step. How it works:
 1. `ourLevel`: our CREEM-verified monthly revenue now (average of the last 3 full months, or this month's run rate in the first month); `null` before the first sale (no bands).
 2. Each twin with a revenue history is matched **by size**: the month its revenue was closest to ours, on the way up when possible. What it did over the next 12 months, applied to our level, is one future (`analogs[].path`); a twin that closed goes to zero (`closesAfter`).
-3. Each future is weighted by size fit × data quality (verified 1, reported 0.8, interpolated 0.5, launch ramp 0.3, flat average 0.15) × relevance today: each killer or favor of that twin that still holds ×1.5, gone ×0.5; each new killer adds 25% to the twins that failed, each new favor to those that survived. `reasons` says why, in plain words.
+3. Each future is weighted by size fit × data quality (verified 1, reported 0.8, interpolated 0.5, launch ramp 0.3, flat average 0.15) × relevance today: each killer or favor of that twin that still holds ×1.3, gone ×0.7; each new killer adds 15% to the twins that failed, each new favor to those that survived (capped 0.25–4). Matching prefers months with real data over a twin's assumed launch ramp (weight 0.15) and estimates from other twins (0.3). `reasons` says why, in plain words.
 4. `bands`: weighted 10th / 50th / 90th percentile and mean per month; `stillSelling`: weighted share of futures with revenue after 12 months.
 5. `validation`: each twin forecast from its own past with only the other twins, at real (verified or reported) months with a real month 12 later; `coverage` = share landing inside the 10–90% band, `medianAbsErrorPct` = median error of the 50% line. Factor verdicts are today's, so it isn't blind to hindsight.
 ```json

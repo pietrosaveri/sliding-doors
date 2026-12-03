@@ -35,6 +35,8 @@ export interface RevenueMonth {
   basis: "payment_provider" | "reported_figure" | "interpolated" | "average_of_total" | "reference_class";
   /** Page the value comes from (verified and reported months). */
   source: string | null;
+  /** Estimated months with measured variability: the smooth estimate before it (see addMeasuredVariability). */
+  smooth?: number;
 }
 
 /** A revenue figure published on the web, as found and checked. */
@@ -74,6 +76,19 @@ export interface TwinRevenueHistory {
   coverage: { verified: number; reported: number; estimated: number };
   /** What was missing or didn't add up, in plain words. */
   notes: string[];
+  /** The month-to-month variability given to its estimated months, as measured on real months (see addMeasuredVariability). */
+  variability?: Variability;
+}
+
+export interface Variability {
+  /** The spread given to estimated months, on a log scale (0.3 ≈ ±30%): the measured one, capped. */
+  sigma: number;
+  /** The spread of real months around their local trend, as measured (null when the default was used). */
+  measuredSigma: number | null;
+  /** How many real months it was measured on; 0 when the default was used. */
+  samples: number;
+  /** "measured", "capped" (measured above the cap for estimates), or "default" (too few real consecutive months). */
+  basis: "measured" | "capped" | "default";
 }
 
 // ---------- the agent ----------
@@ -254,7 +269,7 @@ const DEFAULT_LIFETIME_MONTHS = 24;
 export function fillFromReferenceClass(twins: Twin[], histories: Record<string, TwinRevenueHistory>, killers: Killer[], now: Date): Record<string, TwinRevenueHistory> {
   const real = Object.values(histories).filter((h) => h.months.length > 0 && !h.months.some((m) => m.basis === "reference_class"));
   const currency = majorityCurrency(real.map((h) => ({ currency: h.currency }) as ReportedFigure)) ?? "USD";
-  const curves = real.filter((h) => h.currency === currency).map((h) => h.months.map((m) => m.revenue));
+  const curves = real.filter((h) => h.currency === currency).map((h) => h.months.map((m) => m.smooth ?? m.revenue));
   if (curves.length === 0) return histories;
   const longest = Math.max(...curves.map((c) => c.length));
   const typical = Array.from({ length: longest }, (_, age) => median(curves.filter((c) => age < c.length).map((c) => c[age]!)));
@@ -290,6 +305,91 @@ export function fillFromReferenceClass(twins: Twin[], histories: Record<string, 
     };
   }
   return out;
+}
+
+// ---------- variability ----------
+
+/** Below this many measured months, the default variability is used. */
+const MIN_VARIABILITY_SAMPLES = 6;
+const DEFAULT_SIGMA = 0.2;
+/**
+ * Estimates never swing more than this: the twins mostly sell one-time purchases,
+ * whose months jump more than a subscription business's, and a few volatile months
+ * of one twin shouldn't set every estimate.
+ */
+const MAX_ESTIMATE_SIGMA = 0.3;
+
+/**
+ * How much real monthly revenue moves around its trend in this market: for every
+ * run of three consecutive real months (verified or reported, all positive, not
+ * the current partial month), the middle month's distance from the run's mean on
+ * a log scale. Their standard deviation is the measured spread; estimates get it
+ * capped at 30% (and at least 5%); with fewer than 6 samples, the default (20%).
+ */
+export function measureVariability(histories: Record<string, TwinRevenueHistory>, now: Date): Variability {
+  const current = monthOf(now);
+  const residuals: number[] = [];
+  for (const h of Object.values(histories)) {
+    const real = new Map(h.months.filter((m) => m.trust !== "estimated" && m.revenue > 0 && m.month < current).map((m) => [m.month, m.revenue]));
+    for (const [month, value] of real) {
+      const prev = real.get(addMonths(month, -1));
+      const next = real.get(addMonths(month, 1));
+      if (prev === undefined || next === undefined) continue;
+      const logs = [prev, value, next].map(Math.log);
+      residuals.push(logs[1]! - (logs[0]! + logs[1]! + logs[2]!) / 3);
+    }
+  }
+  if (residuals.length < MIN_VARIABILITY_SAMPLES) return { sigma: DEFAULT_SIGMA, measuredSigma: null, samples: 0, basis: "default" };
+  const mean = residuals.reduce((a, b) => a + b, 0) / residuals.length;
+  // A three-month mean includes the month itself, which hides part of its swing: scale back by 3/2.
+  const sd = Math.sqrt(residuals.reduce((a, r) => a + (r - mean) ** 2, 0) / (residuals.length - 1)) * 1.5;
+  const measured = Math.round(sd * 1000) / 1000;
+  return { sigma: Math.round(Math.min(MAX_ESTIMATE_SIGMA, Math.max(0.05, sd)) * 1000) / 1000, measuredSigma: measured, samples: residuals.length, basis: sd > MAX_ESTIMATE_SIGMA ? "capped" : "measured" };
+}
+
+/**
+ * Gives every estimated month the variability real months show (multiplicative,
+ * mean-preserving noise, deterministic per twin and month), keeping the smooth
+ * estimate in `smooth`. Verified and reported months are never touched; months at
+ * zero stay at zero; and each stretch between two verified totals still adds up
+ * exactly. Recomputed from `smooth`, so running it again changes nothing.
+ */
+export function addMeasuredVariability(histories: Record<string, TwinRevenueHistory>, variability: Variability): Record<string, TwinRevenueHistory> {
+  const out: Record<string, TwinRevenueHistory> = {};
+  for (const [name, h] of Object.entries(histories)) {
+    const months = h.months.map((m) => (m.trust === "estimated" ? { ...m, smooth: m.smooth ?? m.revenue } : m));
+    const varied = months.map((m) => (m.trust === "estimated" && m.smooth! > 0 ? m.smooth! * Math.exp(variability.sigma * normal(`${name}|${m.month}`) - variability.sigma ** 2 / 2) : m.revenue));
+    // Each stretch between verified totals keeps its sum.
+    let prev = h.start ? addMonths(h.start, -1) : "";
+    for (const cp of h.checkpoints) {
+      const idx = months.map((m, i) => (m.trust === "estimated" && m.month > prev && m.month <= cp.through ? i : -1)).filter((i) => i >= 0);
+      const before = idx.reduce((s, i) => s + months[i]!.smooth!, 0);
+      const after = idx.reduce((s, i) => s + varied[i]!, 0);
+      if (after > 0) for (const i of idx) varied[i] = (varied[i]! * before) / after;
+      prev = cp.through;
+    }
+    out[name] = {
+      ...h,
+      months: months.map((m, i) => (m.trust === "estimated" ? { ...m, revenue: Math.max(0, Math.round(varied[i]!)) } : m)),
+      variability,
+    };
+  }
+  return out;
+}
+
+/** A standard normal number that is always the same for the same key (seeded Box-Muller). */
+function normal(key: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0;
+  const next = () => {
+    h = (h + 0x6d2b79f5) >>> 0;
+    let t = h;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const u = Math.max(next(), 1e-12);
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * next());
 }
 
 // ---------- archived pages ----------

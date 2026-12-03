@@ -119,6 +119,8 @@ A reported figure is kept only if its quote is on the retrieved page, contains t
 
 Quality depends on how much the twins' founders published: build-in-public founders give real curves, small quiet ones only verified totals.
 
+**Twins with no figure, and variability (step `revenue_fill`, no API calls).** A twin with no revenue figure at all gets an estimate from the twins with data: their typical curve by age, over its own lifetime (a twin that closed at half that level, fading to zero by its closure), labelled `estimated`. Estimated months then get the month-to-month variability that real months show in this market, measured on the twins' real consecutive months and capped at ±30% for estimates (Studiolo, 3 Dec 2026: measured ±49% on 11 real months, mostly AI SuitUp's verified Stripe months, so capped at ±30%). The twins mostly sell one-time purchases, which swing more than subscriptions. The individual peaks in estimated months are illustrative, not events. Real months are never changed, and every stretch between verified totals still adds up.
+
 ### Favors, favors now, new factors
 
 The other half of the twins' stories, and what changed since.
@@ -159,7 +161,7 @@ Our revenue for the next 12 months, by analogy with the twins (`GET /startups/:i
 
 1. **Our level**: our CREEM-verified monthly revenue now.
 2. **One future per twin**: the month each twin was our size (on the way up when possible); what it did over the next 12 months, applied to our level. A twin that closed goes to zero.
-3. **Weights**: size fit × data quality (verified months count fully, flat averages almost nothing) × relevance today (a killer or favor of that twin that still holds counts ×1.5, one that is gone ×0.5; new killers lean toward the failures, new favors toward the successes). Each future lists its reasons in plain words.
+3. **Weights**: size fit × data quality (verified months count fully, flat averages almost nothing) × relevance today (a killer or favor of that twin that still holds counts ×1.3, one that is gone ×0.7; each new killer adds 15% to the failures, each new favor to the successes). Matching prefers months with real data over assumed launch ramps. Each future lists its reasons in plain words.
 4. **Output**: a band per month (pessimistic, median, optimistic: 10th, 50th, 90th weighted percentile), the share of futures still selling after 12 months, the twins behind it, and the twins' curves shifted onto our timeline for the chart.
 5. **Validation**: each twin forecast from its own past using only the others, at real months with a real month 12 later; it reports how often reality fell inside the band and the median error. The factor verdicts are today's, so it isn't fully blind to hindsight.
 

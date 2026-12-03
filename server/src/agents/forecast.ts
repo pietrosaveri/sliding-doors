@@ -25,11 +25,11 @@ export const HORIZON = 12;
 /** Twins on TrustMRR are in USD, we are in EUR: compared at this fixed rate, stated in the output. */
 export const DEFAULT_EUR_TO_USD = 1.08;
 /** How much a month's data counts toward a twin's weight, by how it was obtained. */
-const DATA_WEIGHT = { payment_provider: 1, reported_figure: 0.8, interpolated: 0.5, average_of_total: 0.15, reference_class: 0.3, assumed_launch_ramp: 0.3, closed: 0.8 } as const;
-/** Effect of one killer or favor on a twin's relevance: still holds ×1.5, gone ×0.5. */
-const FACTOR_EFFECT = 0.5;
-/** Each new killer adds 25% weight to the twins that failed; each new favor to those that survived. */
-const NEW_FACTOR_EFFECT = 0.25;
+const DATA_WEIGHT = { payment_provider: 1, reported_figure: 0.8, interpolated: 0.5, average_of_total: 0.15, reference_class: 0.3, assumed_launch_ramp: 0.15, closed: 0.8 } as const;
+/** Effect of one killer or favor on a twin's relevance: still holds ×1.3, gone ×0.7 (small enough not to saturate). */
+const FACTOR_EFFECT = 0.3;
+/** Each new killer adds 15% weight to the twins that failed; each new favor to those that survived. */
+const NEW_FACTOR_EFFECT = 0.15;
 /** A future can't grow our revenue more than this in a year (one tiny early month mustn't explode a line). */
 const MAX_MULTIPLE = 100;
 
@@ -207,7 +207,9 @@ function matchMonth(s: Series, level: number): number | null {
     return best;
   };
   const all = s.smooth.map((_, i) => i).filter(usable);
-  return closest(all.filter((i) => i <= peak)) ?? closest(all);
+  // Real data first: a month on the assumed launch ramp (before the first real figure) only when nothing else fits.
+  const real = all.filter((i) => i >= s.firstKnown);
+  return closest(real.filter((i) => i <= peak)) ?? closest(all.filter((i) => i <= peak)) ?? closest(all);
 }
 
 /** Share of real data in the matched month and the 12 after it (months after a closure count as known). */

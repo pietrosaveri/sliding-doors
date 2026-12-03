@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ResearchPipeline } from "../../src/agents/research.js";
-import { addMonths, amountsIn, elapsedShare, fillFromReferenceClass, monthlyLevel, parseArchivedPage, reconstruct, RevenueHistorian, throughMonth, type RevenueMonth, type TwinRevenueHistory } from "../../src/agents/revenue-history.js";
+import { addMeasuredVariability, addMonths, amountsIn, elapsedShare, fillFromReferenceClass, measureVariability, monthlyLevel, monthRange, parseArchivedPage, reconstruct, RevenueHistorian, throughMonth, type RevenueMonth, type TwinRevenueHistory } from "../../src/agents/revenue-history.js";
 import type { Twin } from "../../src/agents/scout.js";
 import { KeenableClient } from "../../src/clients/keenable.js";
 import { parseProfile } from "../../src/clients/trustmrr.js";
@@ -225,5 +225,57 @@ describe("twins with no revenue figure", () => {
     const twice = fillFromReferenceClass(twins, once, [], now);
     expect(twice["Quiet"]!.months).toEqual(once["Quiet"]!.months);
     expect(twice["Quiet"]!.notes).toHaveLength(1);
+  });
+});
+
+describe("variability of estimated months", () => {
+  const now = new Date("2026-12-03T00:00:00Z");
+  const real = (m: string, revenue: number): RevenueMonth => ({ month: m, revenue, trust: "verified", basis: "payment_provider", source: "x" });
+  const est = (m: string, revenue: number): RevenueMonth => ({ month: m, revenue, trust: "estimated", basis: "average_of_total", source: null });
+  const h = (months: RevenueMonth[], checkpoints: TwinRevenueHistory["checkpoints"] = []): TwinRevenueHistory => ({
+    twin: "T", status: "alive", currency: "USD", start: months[0]!.month, end: months.at(-1)!.month, months, checkpoints, figures: [], coverage: { verified: 0, reported: 0, estimated: 0 }, notes: [],
+  });
+
+  it("measures sigma on real consecutive months (AI SuitUp's verified months), leaving out the partial current month", () => {
+    const v = measureVariability({ "AI SuitUp": h(live.months.map((m) => real(m.month, m.revenue))) }, now);
+    // January to November (December is partial): 11 consecutive months, 9 runs of three.
+    expect(v.samples).toBe(9);
+    // AI SuitUp's months swing more than estimates may: measured high, capped at 30% for estimates.
+    expect(v.measuredSigma!).toBeGreaterThan(0.3);
+    expect(v).toMatchObject({ sigma: 0.3, basis: "capped" });
+  });
+
+  it("falls back to the default with too few real months, and says so", () => {
+    expect(measureVariability({ T: h([real("2026-01", 100), real("2026-02", 120), real("2026-03", 110)]) }, now)).toEqual({ sigma: 0.2, measuredSigma: null, samples: 0, basis: "default" });
+  });
+
+  it("keeps a calm market's measured spread as it is", () => {
+    const calm = monthRange("2025-01", "2025-12").map((m, i) => real(m, 100000 + (i % 2 ? 8000 : -8000)));
+    const v = measureVariability({ T: h(calm) }, now);
+    expect(v.basis).toBe("measured");
+    expect(v.sigma).toBe(v.measuredSigma);
+    expect(v.sigma).toBeLessThan(0.3);
+  });
+
+  it("varies only estimated months, keeps zeros, keeps each verified stretch's total, and gives the same result twice", () => {
+    const months = [...monthRange("2024-01", "2025-12").map((m) => est(m, 100000)), real("2026-01", 50000), est("2026-02", 0)];
+    const total = 24 * 100000 + 50000;
+    const before = { T: h(months, [{ through: "2026-01", cumulative: total, observedAt: null, source: "x" }]) };
+    const once = addMeasuredVariability(before, { sigma: 0.25, measuredSigma: 0.25, samples: 30, basis: "measured" });
+    const t = once["T"]!;
+    expect(t.months.find((m) => m.month === "2026-01")).toEqual(real("2026-01", 50000));
+    expect(t.months.at(-1)!.revenue).toBe(0);
+    expect(Math.abs(t.months.filter((m) => m.month <= "2026-01").reduce((s, m) => s + m.revenue, 0) - total)).toBeLessThanOrEqual(24);
+    const varied = t.months.filter((m) => m.month < "2026-01").map((m) => m.revenue);
+    expect(new Set(varied).size).toBeGreaterThan(20);
+    // The spread is about sigma (log scale), not wild.
+    const logs = varied.map(Math.log);
+    const mean = logs.reduce((a, b) => a + b, 0) / logs.length;
+    const sd = Math.sqrt(logs.reduce((a, b) => a + (b - mean) ** 2, 0) / (logs.length - 1));
+    expect(sd).toBeGreaterThan(0.12);
+    expect(sd).toBeLessThan(0.4);
+    expect(t.months[0]!.smooth).toBe(100000);
+    expect(t.variability).toEqual({ sigma: 0.25, measuredSigma: 0.25, samples: 30, basis: "measured" });
+    expect(addMeasuredVariability(once, { sigma: 0.25, measuredSigma: 0.25, samples: 30, basis: "measured" })).toEqual(once);
   });
 });
