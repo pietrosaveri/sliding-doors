@@ -102,6 +102,8 @@ export interface Thesis {
   minGrowthPct?: number;
   maxChurnPct?: number;
   minActiveSubscriptions?: number;
+  /** Paying customers verified by CREEM (one-time buyers count). */
+  minCustomers?: number;
 }
 
 export interface ThesisCheck {

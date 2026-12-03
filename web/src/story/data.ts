@@ -1,3 +1,4 @@
+import { call } from "../app/session";
 import type { Killer, StartupDetail, Twin, WhyNowVerdict } from "../api/types";
 
 /** GET /startups/:id/curves (API_CONTRACT.md, F3). */
@@ -9,6 +10,9 @@ export interface CurvePoint {
   minPrice: number | null;
   currency: string | null;
   tagline: string | null;
+  /** Verified revenue that month (TrustMRR, minor units of revenueCurrency); null on website points. */
+  revenue?: number | null;
+  revenueCurrency?: string | null;
   trust: "verified" | "filed" | "reported" | "estimated";
   source: string;
 }
@@ -45,43 +49,89 @@ export interface StoryData {
   compare: Compare | null;
   /** Our month-over-month growth, from verified CREEM revenue. */
   growthPct: number | null;
+  /** Our verified MRR in cents (CREEM), for the coins in our cargo wagon. */
+  mrr: number;
+  profile: { oneLiner: string; sector: string; country: string; codename: string } | null;
   /** True when the curves come from the sample fixture, not the backend. */
   sample: boolean;
+  /** Why the sample is shown (no history yet, or history too thin to draw). */
+  sampleReason?: string;
 }
 
 async function get<T>(path: string): Promise<T | null> {
-  const res = await fetch(`/api${path}`).catch(() => null);
-  return res?.ok ? ((await res.json()) as T) : null;
+  return call<T>(path).catch(() => null);
 }
 
 /**
- * Loads the story for `?startup=<id>` (or the first startup with research),
- * falling back to the sample curves while the history step hasn't run.
+ * Loads one startup's story (as its founder), falling back to the sample
+ * curves while the history step hasn't run.
  */
-export async function loadStory(): Promise<StoryData> {
-  const wanted = new URLSearchParams(location.search).get("startup");
-  const startups = (await get<{ id: string }[]>("/startups")) ?? [];
-  let detail: StartupDetail | null = null;
-  for (const s of wanted ? [{ id: wanted }] : startups) {
-    detail = await get<StartupDetail>(`/startups/${s.id}`);
-    if (detail?.research.twins?.length) break;
-  }
+export async function loadStory(startupId: string): Promise<StoryData> {
+  const detail = await get<StartupDetail>(`/startups/${startupId}`);
   const curves = detail ? await get<TwinCurves>(`/startups/${detail.id}/curves`) : null;
   const compare = detail ? await get<Compare>(`/startups/${detail.id}/compare`) : null;
   const real = curves?.twins.filter((t) => t.points.length > 0) ?? [];
-  if (detail && real.length > 0) {
+  const usable = pickCurves(real.map(withEnd).filter(usableCurve));
+  if (detail && usable.length >= 2) {
     return {
       startupId: detail.id,
       name: detail.name,
       twins: detail.research.twins ?? [],
       killers: detail.research.killers ?? [],
       whyNow: detail.research.whyNow ?? [],
-      curves: real,
+      curves: usable,
       compare,
       growthPct: detail.traction?.growthPct ?? null,
+      mrr: detail.traction?.mrr ?? 0,
+      profile: { oneLiner: detail.oneLiner, sector: detail.sector, country: detail.country, codename: detail.codename },
       sample: false,
     };
   }
-  const sample = (await import("../dev/sample-story.json")).default as unknown as Omit<StoryData, "sample" | "startupId">;
-  return { ...sample, startupId: detail?.id ?? null, name: detail?.name ?? sample.name, sample: true };
+  const sample = (await import("../dev/sample-story.json")).default as unknown as Omit<StoryData, "sample" | "startupId" | "mrr" | "profile">;
+  return {
+    ...sample,
+    startupId: detail?.id ?? null,
+    name: detail?.name ?? sample.name,
+    mrr: detail?.traction?.mrr ?? 0,
+    profile: detail ? { oneLiner: detail.oneLiner, sector: detail.sector, country: detail.country, codename: detail.codename } : null,
+    sample: true,
+    sampleReason:
+      real.length === 0
+        ? "Sample tracks: the twins' history step hasn't run yet"
+        : `Sample tracks: only ${usable.length} of ${real.length} twins have enough history to draw`,
+  };
+}
+
+/**
+ * A curve worth drawing: at least two captures spanning six months or more.
+ * (A dead twin whose site was first captured after it shut down has one late point, and no story.)
+ */
+export function usableCurve(c: TwinCurve): boolean {
+  if (c.points.length < 2) return false;
+  const months = c.points.map((p) => p.month);
+  // A twin that died early is a story even with a short history: it ends at a buffer stop.
+  return Math.max(...months) - Math.min(...months) >= 6 || (c.endMonth !== null && c.status !== "alive");
+}
+
+/** A dead or pivoted twin without an end month ends a few months after its last capture (not running forever). */
+export function withEnd(c: TwinCurve): TwinCurve {
+  if (c.endMonth !== null || c.status === "alive" || c.status === "acquired" || c.status === "unknown") return c;
+  return { ...c, endMonth: Math.max(...c.points.map((p) => p.month)) + 3, endTrust: "estimated" };
+}
+
+/** Lanes per side of the track (survivors right, the rest left): beyond this the trains get too small to read. */
+export const MAX_PER_SIDE = 4;
+
+/**
+ * The best-documented twins on each side: verified revenue (TrustMRR) first,
+ * then the number of captures and the months they cover.
+ */
+export function pickCurves(curves: TwinCurve[]): TwinCurve[] {
+  const score = (c: TwinCurve) => {
+    const months = c.points.map((p) => p.month);
+    return c.points.filter((p) => p.revenue != null).length * 3 + c.points.length + (Math.max(...months) - Math.min(...months)) / 12;
+  };
+  const survivor = (c: TwinCurve) => c.status === "alive" || c.status === "acquired";
+  const best = (list: TwinCurve[]) => [...list].sort((a, b) => score(b) - score(a)).slice(0, MAX_PER_SIDE);
+  return [...best(curves.filter((c) => !survivor(c))), ...best(curves.filter(survivor))];
 }

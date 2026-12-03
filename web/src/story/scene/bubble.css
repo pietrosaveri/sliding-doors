@@ -1,0 +1,171 @@
+.bubble-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.bubble-pos {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+  visibility: hidden; /* the projector shows it once it knows where */
+}
+.bubble {
+  --tone: #8d969e;
+  position: relative;
+  transform: translate(-50%, -50%);
+  font-family: var(--text, "Inter", system-ui, sans-serif);
+  pointer-events: auto;
+}
+
+/* Collapsed: a pill you can't miss, with a soft pulsing ring. */
+.bubble-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: #ffffff;
+  color: #191c1f;
+  font: 600 13px/1 var(--text, "Inter", sans-serif);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 0 rgba(43, 49, 80, 0.12);
+  transition: transform 0.15s;
+}
+.bubble-pill:hover {
+  transform: scale(1.06);
+}
+.bubble-pill::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  border: 2px solid var(--tone);
+  opacity: 0;
+  animation: bubble-ring 2.4s ease-out infinite;
+  pointer-events: none;
+}
+.bubble.open .bubble-pill::after {
+  animation: none;
+}
+@keyframes bubble-ring {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+.bubble-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tone);
+  flex: none;
+}
+.bubble-plus {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #f3f2ef;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.tone-ours {
+  --tone: #ffffff;
+}
+.tone-ours .bubble-pill {
+  background: #f2a03d;
+  color: #191c1f;
+}
+.tone-ours .bubble-plus {
+  background: rgba(255, 255, 255, 0.55);
+}
+.tone-twin {
+  --tone: #6f79b8;
+}
+.tone-dead {
+  --tone: #d64545;
+}
+.tone-good {
+  --tone: #3fa66b;
+}
+.tone-warn {
+  --tone: #c99a1e;
+}
+.tone-bad {
+  --tone: #d64545;
+}
+.tone-neutral {
+  --tone: #8d969e;
+}
+.bubble-pill .bubble-label {
+  color: #191c1f;
+}
+
+/* Open: a short card under the pill. */
+.bubble-card {
+  position: absolute;
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 280px;
+  padding: 16px 18px;
+  border-radius: 20px;
+  background: #ffffff;
+  border: 1px solid #e8e6e1;
+  color: #191c1f;
+  display: grid;
+  gap: 8px;
+  animation: bubble-in 0.18s ease-out;
+  text-align: left;
+}
+@keyframes bubble-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+}
+.bubble-title {
+  font: 500 17px/1.25 var(--display, "Inter Tight", sans-serif);
+}
+.bubble-card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #3a3d40;
+  white-space: normal;
+}
+.bubble-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bubble-sources a {
+  height: 26px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  background: #f3f2ef;
+  color: #191c1f;
+  font: 600 12px/1 var(--text, "Inter", sans-serif);
+  text-decoration: none;
+}
+.bubble-sources a:hover {
+  background: #e8e6e1;
+}
+.bubble-note {
+  font-size: 12px;
+  color: #8d969e;
+}

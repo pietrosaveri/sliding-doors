@@ -77,6 +77,9 @@ export function momentum(curve: TwinCurve, month: number): number {
   const latest = <K extends "teamSize" | "openJobs" | "minPrice">(k: K) => [...seen].reverse().find((p) => p[k] !== null)?.[k] ?? null;
   const first = <K extends "teamSize" | "minPrice">(k: K) => curve.points.find((p) => p[k] !== null)?.[k] ?? null;
   let m = 0;
+  // Verified revenue (TrustMRR) is the strongest signal: growth since the first verified month.
+  const revs = seen.filter((p) => p.revenue != null);
+  if (revs.length >= 2 && revs[0]!.revenue! > 0) m += clamp(Math.log2(revs.at(-1)!.revenue! / revs[0]!.revenue!) / 2, -1, 1);
   const t0 = first("teamSize");
   const t = latest("teamSize");
   if (t0 && t) m += clamp(Math.log2(t / t0) / 2, -1, 1);
