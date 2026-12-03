@@ -5,8 +5,8 @@ import * as z from "zod/v4";
 import { createSandbox, creemClient, type CreemMode, type Sandbox } from "../clients/creem.js";
 import type { CreemGateway } from "../clients/creem-gateway.js";
 import { KeenableError, type KeenableClient } from "../clients/keenable.js";
-import { DealValidationError, proposeTerms, repaymentState, riskFromWhyNow, type RiskLevel } from "../domain/deal.js";
-import type { Thesis } from "../domain/thesis.js";
+import { assessRisk, DealValidationError, proposeTerms, repaymentState, survivorsOf, type RiskLevel } from "../domain/deal.js";
+import { checkThesis, type Thesis } from "../domain/thesis.js";
 import { ticketView } from "../domain/ticket.js";
 import { Dealmaker } from "../agents/dealmaker.js";
 import type { LaunchPlan } from "../agents/launcher.js";
@@ -120,7 +120,7 @@ export function createApp(deps: AppDeps) {
       ...publicStartup(startup),
       traction: store.getTraction(startup.id),
       // The same policy /offer uses, so every view of this startup tells one story (B04).
-      risk: riskFromWhyNow(whyNow),
+      risk: assessRisk(whyNow, survivorsOf(store.getResearch<Twin[]>(startup.id, "twins"))).level,
       research: {
         twins: store.getResearch<Twin[]>(startup.id, "twins"),
         killers: store.getResearch<Killer[]>(startup.id, "killers"),
@@ -164,7 +164,7 @@ export function createApp(deps: AppDeps) {
     return c.json({ checkoutUrl: checkout.checkoutUrl });
   });
 
-  registerResearchRoutes(app, { store, keenable, llm, select: deps.select, creemMode: deps.creemMode, jobs, riskOf: riskFromWhyNow });
+  registerResearchRoutes(app, { store, keenable, llm, select: deps.select, creemMode: deps.creemMode, jobs, riskOf: assessRisk });
   registerVoiceRoutes(app, { store, keenable, model: () => (llm ? claudeConductorFromEnv() : null) });
   registerDemoRoutes(app, { store, creem, dealmaker, purchase: deps.purchase ?? testPurchase });
 
@@ -193,6 +193,27 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/investors", (c) => c.json(store.listInvestors()));
 
+  /**
+   * The investor changes their thesis. Matches are checked again: an alert they
+   * haven't acted on is withdrawn when the startup no longer fits, and a startup
+   * that now fits raises a new alert. Intros already requested or accepted stay.
+   */
+  app.patch("/api/investors/:id/thesis", async (c) => {
+    const investor = store.getInvestor(c.req.param("id"));
+    if (!investor) throw new HttpError(404, "Unknown investor");
+    const thesis = ThesisInput.parse(await c.req.json());
+    store.updateInvestorThesis(investor.id, thesis);
+    for (const startup of store.listStartups()) {
+      const traction = store.getTraction(startup.id);
+      if (!traction) continue;
+      const match = store.getMatch(investor.id, startup.id);
+      const check = checkThesis(thesis, { sector: startup.sector, country: startup.country, traction });
+      if (match?.status === "alerted" && !check.matches) store.saveMatch({ ...match, matches: false, check, status: "none" });
+      matchmaker.evaluate(startup, traction);
+    }
+    return c.json({ ...store.getInvestor(investor.id)!, matches: store.listMatchesForInvestor(investor.id) });
+  });
+
   /** The investor's deal flow: anonymous profiles of matching startups. */
   app.get("/api/investors/:id/feed", (c) => {
     const investorId = c.req.param("id");
@@ -217,9 +238,10 @@ export function createApp(deps: AppDeps) {
     const traction = store.getTraction(startup.id);
     if (!traction) throw new HttpError(409, "Refresh traction first");
     const { risk } = z.object({ risk: z.enum(["low", "medium", "high"]).optional() }).parse(await c.req.json().catch(() => ({})));
-    const level: RiskLevel = risk ?? riskFromWhyNow(store.getResearch<WhyNowVerdict[]>(startup.id, "why_now"));
+    const assessment = assessRisk(store.getResearch<WhyNowVerdict[]>(startup.id, "why_now"), survivorsOf(store.getResearch<Twin[]>(startup.id, "twins")));
+    const level: RiskLevel = risk ?? assessment.level;
     const terms = proposeTerms(traction.mrr, level);
-    return c.json({ risk: level, terms, repayment: repaymentState(terms, 0) });
+    return c.json({ risk: level, assessment, terms, repayment: repaymentState(terms, 0) });
   });
 
   app.post("/api/startups/:id/deals", async (c) => {

@@ -52,26 +52,66 @@ export interface RiskVerdict {
   verdict: "gone" | "weaker" | "still_alive" | "unclear";
   /** True when THEN or NOW had no grounded quote. Missing on verdicts cached before B03. */
   insufficientEvidence?: boolean;
+  /** The killer's category. Verdicts without one are treated as market causes. */
+  category?: string;
 }
 
 /**
- * Risk from the Why-now verdicts, conservative by design: what we can't show
- * with sources counts against the startup, never for it.
- *
- * - A verdict is **supported** when it isn't `unclear` and has grounded evidence on both sides.
- * - **risky** = `still_alive`, or any unsupported verdict.
- * - `high`: no verdicts at all, no supported verdict, or at least half of them risky.
- * - `low`: every verdict is supported and `gone` (each killer verifiably went away).
- * - `medium`: everything in between (e.g. some `weaker`, or under half risky).
+ * Causes that live in the market, so they can still hold, or have gone away, for
+ * a new company: these are judged by Why-now and scored. The others (a twin's own
+ * team, or its running out of money) say how that company died, not what this one
+ * faces: they are shown as lessons and don't count toward risk.
  */
-export function riskFromWhyNow(verdicts: readonly RiskVerdict[] | null): RiskLevel {
-  if (!verdicts || verdicts.length === 0) return "high";
-  const supported = (v: RiskVerdict) => v.verdict !== "unclear" && v.insufficientEvidence !== true;
-  if (!verdicts.some(supported)) return "high";
-  const risky = verdicts.filter((v) => !supported(v) || v.verdict === "still_alive").length;
-  if (risky / verdicts.length >= 0.5) return "high";
-  if (verdicts.every((v) => supported(v) && v.verdict === "gone")) return "low";
-  return "medium";
+export const MARKET_CAUSES = ["no_distribution_channel", "nobody_pays", "price", "market_not_ready", "regulation", "competition", "technology"] as const;
+export const isMarketCause = (category: string | undefined): boolean => category === undefined || (MARKET_CAUSES as readonly string[]).includes(category);
+
+export interface RiskAssessment {
+  level: RiskLevel;
+  /** Green minus red; see assessRisk. */
+  score: number;
+  /** Sourced signals the score rests on (market verdicts with evidence + surviving twins). */
+  signals: number;
+  reasons: string[];
+}
+
+/**
+ * Risk from the research, as a balance of sourced signals:
+ *
+ * - red: a market cause that killed a twin is **still alive** today (−1);
+ * - green: a market cause is **gone** (+1) or **weaker** (+0.5), or a twin that
+ *   tried the same thing is **still operating** (+1 each, at most 2);
+ * - `unclear` verdicts and company causes (team, money) add nothing.
+ *
+ * Score ≥ 1 is `low`, ≤ −1 is `high`, in between `medium`. With no sourced
+ * signal at all the risk is `high` (B04): what we can't show never counts for
+ * the startup.
+ */
+export function assessRisk(verdicts: readonly RiskVerdict[] | null, survivors = 0): RiskAssessment {
+  const supported = (verdicts ?? []).filter((v) => isMarketCause(v.category) && v.verdict !== "unclear" && v.insufficientEvidence !== true);
+  const red = supported.filter((v) => v.verdict === "still_alive").length;
+  const gone = supported.filter((v) => v.verdict === "gone").length;
+  const weaker = supported.filter((v) => v.verdict === "weaker").length;
+  const alive = Math.min(survivors, 2);
+  const score = gone + weaker * 0.5 + alive - red;
+  const signals = supported.length + alive;
+  const reasons = [
+    red && `${red} market cause${red > 1 ? "s" : ""} that killed a twin still hold${red > 1 ? "" : "s"}`,
+    gone && `${gone} gone`,
+    weaker && `${weaker} weaker`,
+    alive && `${alive} twin${alive > 1 ? "s" : ""} still operating`,
+  ].filter((r): r is string => Boolean(r));
+  if (signals === 0) return { level: "high", score: 0, signals, reasons: ["No sourced signal: unknown risk is priced as high"] };
+  return { level: score >= 1 ? "low" : score <= -1 ? "high" : "medium", score, signals, reasons };
+}
+
+/** The risk level only (see assessRisk). */
+export function riskFromWhyNow(verdicts: readonly RiskVerdict[] | null, survivors = 0): RiskLevel {
+  return assessRisk(verdicts, survivors).level;
+}
+
+/** Twins that tried the same thing and are still operating: the market can support them. */
+export function survivorsOf(twins: readonly { status: string }[] | null): number {
+  return (twins ?? []).filter((t) => t.status === "alive").length;
 }
 
 /**

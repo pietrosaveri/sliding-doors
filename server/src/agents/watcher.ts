@@ -1,6 +1,6 @@
 import { parseCreemEvent, paymentFromEvent, verifyCreemSignature, type CreemEvent, type PaymentFromEvent } from "../clients/creem.js";
 import type { CreemGateway } from "../clients/creem-gateway.js";
-import { computeTraction, type Traction } from "../domain/traction.js";
+import { computeTraction, withBaseline, type Traction, type TractionBaseline } from "../domain/traction.js";
 import type { Startup, Store } from "../store.js";
 import type { Dealmaker } from "./dealmaker.js";
 import type { Matchmaker } from "./matchmaker.js";
@@ -30,7 +30,8 @@ export class Watcher {
       this.creem.stats(startup.creemApiKey, { currency: this.currency, months: 12 }),
       this.creem.subscriptionStatuses(startup.creemApiKey),
     ]);
-    const traction = computeTraction(stats, statuses);
+    // Traction from before the CREEM store existed, when the startup has one, plus CREEM's live numbers.
+    const traction = withBaseline(computeTraction(stats, statuses), this.store.getResearch<TractionBaseline>(startup.id, "traction_baseline"), statuses);
     this.store.atomic(() => {
       this.store.saveTraction(startup.id, traction);
       this.store.emit("traction_updated", traction, { startupId: startup.id });

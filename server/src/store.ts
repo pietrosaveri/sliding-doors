@@ -142,6 +142,10 @@ export class Store {
     return row ? toMatch(row) : null;
   }
 
+  updateInvestorThesis(id: string, thesis: Thesis): void {
+    this.db.prepare("UPDATE investors SET thesis = ? WHERE id = ?").run(JSON.stringify(thesis), id);
+  }
+
   saveMatch(m: MatchRecord): void {
     this.db
       .prepare(
@@ -289,7 +293,11 @@ export class Store {
       .run(startupId, kind, JSON.stringify(data), Date.now());
   }
 
-  getResearch<T>(startupId: string, kind: string): T | null {
+  deleteResearch(startupId: string, kind: string): void {
+    this.db.prepare("DELETE FROM research WHERE startup_id = ? AND kind = ?").run(startupId, kind);
+  }
+
+    getResearch<T>(startupId: string, kind: string): T | null {
     const row = this.row<{ data: string }>("SELECT data FROM research WHERE startup_id = ? AND kind = ?", startupId, kind);
     return row ? (JSON.parse(row.data) as T) : null;
   }

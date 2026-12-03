@@ -72,7 +72,7 @@ export function narrate(event: AppEvent, store: Store): Narration | null {
     case "deal_repaid":
       return { say: "By our estimate the investors hit their cap. That branch decouples.", scene: [] };
     case "capital_confirmed":
-      return { say: `The founder confirmed ${investorName()}'s money arrived.`, scene: [] };
+      return { say: `The founder confirmed ${possessive(investorName())} money arrived.`, scene: [] };
     case "killer_signal": {
       const cause = VERDICTS[String(p.category)] ?? "an old killer";
       const twin = typeof p.twin === "string" ? ` What hurt ${p.twin} is moving again.` : "";

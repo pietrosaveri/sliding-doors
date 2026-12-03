@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import * as z from "zod/v4";
-import { Backtester, BACKTEST_STEPS, type RiskLevel } from "../../agents/backtest.js";
+import { Backtester, BACKTEST_STEPS } from "../../agents/backtest.js";
+import type { RiskAssessment } from "../../domain/deal.js";
 import { buildCurves, compareWithTwins } from "../../agents/curves.js";
 import { Launcher, type LaunchedTier, type LaunchPlan } from "../../agents/launcher.js";
 import type { Llm } from "../../agents/llm.js";
@@ -24,7 +25,7 @@ export interface ResearchRouteDeps {
   select?: KeenableSelect | null;
   creemMode: CreemMode;
   jobs: JobRunner;
-  riskOf: (verdicts: WhyNowVerdict[]) => RiskLevel;
+  riskOf: (verdicts: WhyNowVerdict[], survivors: number) => RiskAssessment;
 }
 
 export function registerResearchRoutes(app: Hono, deps: ResearchRouteDeps): void {

@@ -1,39 +1,47 @@
 import { describe, expect, it } from "vitest";
 import { KeenableClient } from "../../src/clients/keenable.js";
 import { openDb } from "../../src/db.js";
-import { proposeTerms, riskFromWhyNow, type RiskVerdict } from "../../src/domain/deal.js";
+import { assessRisk, isMarketCause, proposeTerms, riskFromWhyNow, type RiskVerdict } from "../../src/domain/deal.js";
 import { computeTraction } from "../../src/domain/traction.js";
 import { createApp } from "../../src/http/app.js";
 import { Store } from "../../src/store.js";
 import { FakeCreem } from "./fakes.js";
 
-/** B04: risk we can't back with sources is never priced as low. */
+/** B04 and the balanced score: risk we can't back with sources is never priced as low. */
 
 const v = (verdict: RiskVerdict["verdict"], insufficientEvidence = verdict === "unclear"): RiskVerdict => ({ verdict, insufficientEvidence });
 
-describe("risk from Why-now verdicts", () => {
-  it("prices no verdicts, or only inconclusive ones, as high", () => {
+describe("risk from the research (balanced score)", () => {
+  const m = (verdict: RiskVerdict["verdict"], category = "nobody_pays", insufficientEvidence = verdict === "unclear"): RiskVerdict => ({ verdict, category, insufficientEvidence });
+
+  it("prices no sourced signal as high (B04: unknown is never low)", () => {
     expect(riskFromWhyNow(null)).toBe("high");
     expect(riskFromWhyNow([])).toBe("high");
     expect(riskFromWhyNow([v("unclear"), v("unclear"), v("unclear")])).toBe("high");
+    expect(assessRisk([v("unclear")]).reasons[0]).toMatch(/No sourced signal/);
   });
 
-  it("gives low only when every killer is verifiably gone", () => {
+  it("weighs red (a market cause still alive) against green (gone, weaker, surviving twins)", () => {
     expect(riskFromWhyNow([v("gone"), v("gone")])).toBe("low");
-    expect(riskFromWhyNow([v("gone"), v("weaker")])).toBe("medium");
+    expect(riskFromWhyNow([v("gone"), v("weaker")])).toBe("low"); // +1.5
+    expect(riskFromWhyNow([v("weaker")])).toBe("medium"); // +0.5
+    expect(riskFromWhyNow([v("still_alive"), v("gone")])).toBe("medium"); // 0
+    expect(riskFromWhyNow([v("still_alive"), v("still_alive"), v("weaker")])).toBe("high"); // −1.5
+    expect(riskFromWhyNow([v("still_alive")], 2)).toBe("low"); // two survivors outweigh one live cause
+    expect(riskFromWhyNow([], 1)).toBe("low");
+    expect(assessRisk([], 5).score).toBe(2); // survivors count at most twice
   });
 
-  it("counts unsupported verdicts against the startup, like a killer still alive", () => {
-    expect(riskFromWhyNow([v("unclear"), v("gone"), v("gone")])).toBe("medium");
-    expect(riskFromWhyNow([v("unclear"), v("unclear"), v("gone")])).toBe("high");
-    expect(riskFromWhyNow([v("still_alive"), v("gone"), v("gone")])).toBe("medium");
-    expect(riskFromWhyNow([v("still_alive"), v("gone")])).toBe("high");
+  it("scores market causes only: a twin's own team or money problems are lessons", () => {
+    expect(riskFromWhyNow([m("still_alive", "team"), m("still_alive", "ran_out_of_money")])).toBe("high"); // no market signal → unknown
+    expect(riskFromWhyNow([m("still_alive", "team"), m("gone", "regulation")])).toBe("low");
+    expect(isMarketCause("technology")).toBe(true);
+    expect(isMarketCause("team")).toBe(false);
   });
 
-  it("never trusts a conclusion flagged as lacking evidence, nor treats it as supported", () => {
-    // Malformed or legacy data: a "gone" without grounded quotes on both sides.
+  it("never trusts a verdict flagged as lacking evidence", () => {
     expect(riskFromWhyNow([v("gone", true)])).toBe("high");
-    expect(riskFromWhyNow([v("gone", true), v("gone"), v("gone")])).toBe("medium");
+    expect(riskFromWhyNow([v("gone", true), v("still_alive")])).toBe("high");
     // Verdicts cached before B03 have no flag: a definite verdict counts as supported.
     expect(riskFromWhyNow([{ verdict: "gone" }, { verdict: "gone" }])).toBe("low");
   });
@@ -92,9 +100,10 @@ describe("POST /startups/:id/offer", () => {
     expect(await offer([v("unclear"), v("unclear")])).toMatchObject({ risk: "high", terms: proposeTerms(10000, "high") });
   });
 
-  it("proposes the low-risk terms only when every killer is gone", async () => {
+  it("proposes terms from the balance of signals, and explains it", async () => {
     const { offer } = await setup();
-    expect(await offer([v("gone"), v("gone")])).toMatchObject({ risk: "low", terms: proposeTerms(10000, "low") });
-    expect(await offer([v("gone"), v("unclear")])).toMatchObject({ risk: "high", terms: proposeTerms(10000, "high") });
+    expect(await offer([v("gone"), v("gone")])).toMatchObject({ risk: "low", terms: proposeTerms(10000, "low"), assessment: { score: 2, signals: 2 } });
+    expect(await offer([v("gone"), v("unclear")])).toMatchObject({ risk: "low" }); // unclear adds nothing either way
+    expect(await offer([v("still_alive"), v("weaker")])).toMatchObject({ risk: "medium", terms: proposeTerms(10000, "medium") });
   });
 });
