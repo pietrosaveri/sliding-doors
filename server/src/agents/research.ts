@@ -5,7 +5,7 @@ import { isMarketCause } from "../domain/deal.js";
 import { SkipStep, type StepContext } from "../jobs.js";
 import type { Startup, Store } from "../store.js";
 import { buildCurves, type TwinCurves } from "./curves.js";
-import { RevenueHistorian, type TwinRevenueHistory } from "./revenue-history.js";
+import { fillFromReferenceClass, RevenueHistorian, type TwinRevenueHistory } from "./revenue-history.js";
 import { FactorScout, isMarketFavor, type Favor, type FavorVerdict, type NewFactor } from "./factors.js";
 import type { Llm } from "./llm.js";
 import { hasFallen, Scout, type Killer, type StartupBrief, type Twin, type TwinSnapshot, type WhyNowVerdict } from "./scout.js";
@@ -16,7 +16,7 @@ import { hasFallen, Scout, type Killer, type StartupBrief, type Twin, type TwinS
  * the `research` table (kind = step name) as soon as it has it, so a run that
  * stops halfway keeps what it paid for.
  */
-export const RESEARCH_STEPS = ["twins", "killers", "why_now", "favors", "favors_now", "new_factors", "history", "verified_revenue", "revenue_history", "curves", "twin_investors"] as const;
+export const RESEARCH_STEPS = ["twins", "killers", "why_now", "favors", "favors_now", "new_factors", "history", "verified_revenue", "revenue_history", "revenue_fill", "curves", "twin_investors"] as const;
 
 /** Twin name → its TrustMRR profile, or null when the twin isn't on TrustMRR. */
 export type TwinRevenue = Record<string, TrustMrrProfile | null>;
@@ -91,6 +91,10 @@ export class ResearchPipeline {
             async () => (cachedUnlessForced("revenue_history"), this.revenueHistory(startup)),
             (r) => describeWithFailures(`${Object.values(r.histories).filter((h) => h.months.length).length} of ${Object.keys(r.histories).length} twins with a revenue history`, r.failed),
           );
+          break;
+        case "revenue_fill":
+          // No API calls: always recomputed from the twins with real figures.
+          await ctx.step(name, async () => this.revenueFill(startup), (r) => `${r.filled} twins estimated from the ${r.from} with data`);
           break;
         case "curves":
           await ctx.step(name, async () => this.curves(startup), (c) => `${c.twins.length} curves`);
@@ -271,6 +275,17 @@ export class ResearchPipeline {
     const drawn = ok.filter((h) => h.months.length);
     this.deps.store.emit("revenue_history_ready", { count: drawn.length, names: drawn.map((h) => h.twin) }, { startupId: startup.id });
     return { histories, failed };
+  }
+
+  /** Twins with no revenue figure get an estimate from the typical curve of the twins with data (no API calls). */
+  async revenueFill(startup: Startup, now = new Date()): Promise<{ filled: number; from: number }> {
+    const twins = this.need<Twin[]>(startup, "twins");
+    const histories = this.need<Record<string, TwinRevenueHistory>>(startup, "revenue_history");
+    const killers = this.deps.store.getResearch<Killer[]>(startup.id, "killers") ?? [];
+    const filled = fillFromReferenceClass(twins, histories, killers, now);
+    this.save(startup, "revenue_history", filled);
+    const estimated = Object.values(filled).filter((h) => h.months.some((m) => m.basis === "reference_class")).length;
+    return { filled: estimated, from: Object.values(filled).filter((h) => h.months.length > 0).length - estimated };
   }
 
   /** Growth curves from the stored history and verified revenue (no API calls). */

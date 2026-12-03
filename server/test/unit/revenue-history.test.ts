@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ResearchPipeline } from "../../src/agents/research.js";
-import { amountsIn, elapsedShare, monthlyLevel, parseArchivedPage, reconstruct, RevenueHistorian, throughMonth, type RevenueMonth } from "../../src/agents/revenue-history.js";
+import { addMonths, amountsIn, elapsedShare, fillFromReferenceClass, monthlyLevel, parseArchivedPage, reconstruct, RevenueHistorian, throughMonth, type RevenueMonth, type TwinRevenueHistory } from "../../src/agents/revenue-history.js";
 import type { Twin } from "../../src/agents/scout.js";
 import { KeenableClient } from "../../src/clients/keenable.js";
 import { parseProfile } from "../../src/clients/trustmrr.js";
@@ -184,5 +184,46 @@ describe("RevenueHistorian", () => {
     expect(store.getResearch<Record<string, unknown>>(startup.id, "revenue_history")).toEqual(histories);
     expect(histories["AI SuitUp"]!.coverage.verified).toBe(12);
     expect(store.listEvents().at(-1)).toMatchObject({ type: "revenue_history_ready", payload: { count: 1, names: ["AI SuitUp"] } });
+  });
+});
+
+describe("twins with no revenue figure", () => {
+  const month = (m: string, revenue: number): RevenueMonth => ({ month: m, revenue, trust: "reported", basis: "reported_figure", source: "x" });
+  const known = (name: string, start: string, values: number[]): TwinRevenueHistory => ({
+    twin: name, status: "alive", currency: "USD", start, end: addMonths(start, values.length - 1),
+    months: values.map((v, i) => month(addMonths(start, i), v)), checkpoints: [], figures: [], coverage: { verified: 0, reported: values.length, estimated: 0 }, notes: [],
+  });
+  const a = known("A", "2023-01", [100, 200, 300, 400, 500, 600]);
+  const b = known("B", "2024-01", [300, 400, 500, 600, 700, 800, 900, 1000]);
+  const dead: Twin = { name: "Gone", url: null, status: "dead", startYear: 2024, endYear: 2024, similarity: "x", evidence: [] };
+  const alive: Twin = { name: "Quiet", url: null, status: "alive", startYear: 2026, endYear: null, similarity: "x", evidence: [] };
+  const twins = [{ ...dead, name: "A", status: "alive" as const }, { ...dead, name: "B", status: "alive" as const }, dead, alive];
+  const now = new Date("2026-04-10T00:00:00Z");
+
+  it("gives a closed twin the typical curve at half level, fading to zero by its closure", () => {
+    const filled = fillFromReferenceClass(twins, { A: a, B: b }, [{ twin: "Gone", category: "competition", explanation: "x", diedAround: "2024-10-15", evidence: [] }], now);
+    const g = filled["Gone"]!;
+    expect(g.start).toBe("2024-01");
+    expect(g.end).toBe("2024-10");
+    expect(g.months.every((m) => m.trust === "estimated" && m.basis === "reference_class" && m.source === null)).toBe(true);
+    // Age 0: median of A (100) and B (300) = 200, at half level.
+    expect(g.months[0]!.revenue).toBe(100);
+    expect(g.months.at(-1)!.revenue).toBe(0);
+    expect(g.months[8]!.revenue).toBeLessThan(g.months[5]!.revenue);
+    expect(g.notes.join(" ")).toMatch(/estimated from the typical curve of the 2 twins with data/);
+  });
+
+  it("gives a twin still operating the typical curve up to today, and leaves twins with data alone", () => {
+    const filled = fillFromReferenceClass(twins, { A: a, B: b }, [], now);
+    expect(filled["Quiet"]!.end).toBe("2026-04");
+    expect(filled["Quiet"]!.months.map((m) => m.revenue)).toEqual([200, 300, 400, 500]);
+    expect(filled["A"]).toBe(a);
+  });
+
+  it("recomputes its estimates instead of building on them", () => {
+    const once = fillFromReferenceClass(twins, { A: a, B: b }, [], now);
+    const twice = fillFromReferenceClass(twins, once, [], now);
+    expect(twice["Quiet"]!.months).toEqual(once["Quiet"]!.months);
+    expect(twice["Quiet"]!.notes).toHaveLength(1);
   });
 });

@@ -25,7 +25,7 @@ export const HORIZON = 12;
 /** Twins on TrustMRR are in USD, we are in EUR: compared at this fixed rate, stated in the output. */
 export const DEFAULT_EUR_TO_USD = 1.08;
 /** How much a month's data counts toward a twin's weight, by how it was obtained. */
-const DATA_WEIGHT = { payment_provider: 1, reported_figure: 0.8, interpolated: 0.5, average_of_total: 0.15, assumed_launch_ramp: 0.3, closed: 0.8 } as const;
+const DATA_WEIGHT = { payment_provider: 1, reported_figure: 0.8, interpolated: 0.5, average_of_total: 0.15, reference_class: 0.3, assumed_launch_ramp: 0.3, closed: 0.8 } as const;
 /** Effect of one killer or favor on a twin's relevance: still holds ×1.5, gone ×0.5. */
 const FACTOR_EFFECT = 0.5;
 /** Each new killer adds 25% weight to the twins that failed; each new favor to those that survived. */
@@ -109,7 +109,7 @@ export function forecast(input: ForecastInput): Forecast {
   const eurToUsd = input.eurToUsd ?? DEFAULT_EUR_TO_USD;
   const notes: string[] = [];
   const ours = ourSeries(input.traction);
-  const level = ourLevel(ours, now);
+  const level = ourLevel(ours, now, input.traction?.mrr ?? 0);
   const series = twinSeries(input, eurToUsd, notes);
   const nk = input.newFactors.filter((f) => f.kind === "killer").length;
   const nf = input.newFactors.filter((f) => f.kind === "favor").length;
@@ -284,8 +284,12 @@ function ourSeries(traction: Traction | null): { month: string; revenue: number 
   return (traction?.series ?? []).map((p) => ({ month: new Date(p.timestamp).toISOString().slice(0, 7), revenue: p.grossRevenue })).sort((a, b) => a.month.localeCompare(b.month));
 }
 
-/** Average of our last (up to) 3 full months since the first sale, or this month's run rate when it's our first. */
-function ourLevel(ours: { month: string; revenue: number }[], now: Date): { value: number; basis: string } | null {
+/**
+ * Average of our last (up to) 3 full months since the first sale. In the first
+ * month: CREEM's verified MRR when there are subscriptions (a few days of sales
+ * would make a wild run rate), else this month's run rate.
+ */
+function ourLevel(ours: { month: string; revenue: number }[], now: Date, mrr: number): { value: number; basis: string } | null {
   const current = monthOf(now);
   const first = ours.findIndex((m) => m.revenue > 0);
   if (first < 0) return null;
@@ -295,6 +299,7 @@ function ourLevel(ours: { month: string; revenue: number }[], now: Date): { valu
     const value = Math.round(last.reduce((s, m) => s + m.revenue, 0) / last.length);
     return value > 0 ? { value, basis: `Average of the last ${last.length} full month${last.length > 1 ? "s" : ""} of CREEM-verified revenue` } : null;
   }
+  if (mrr > 0) return { value: mrr, basis: "CREEM-verified MRR (our first month)" };
   const thisMonth = ours.find((m) => m.month === current)?.revenue ?? 0;
   if (thisMonth <= 0) return null;
   return { value: Math.round(thisMonth / Math.max(0.1, elapsedShare(now.toISOString()))), basis: "This month's CREEM-verified revenue, as a monthly run rate" };

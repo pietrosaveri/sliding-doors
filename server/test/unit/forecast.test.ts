@@ -125,6 +125,13 @@ describe("forecast by analogy", () => {
     expect(f.ourLevel).toBeLessThan(100000);
   });
 
+  it("starts from verified MRR in our first month, when there are subscriptions", () => {
+    const t = { ...traction({ "2026-03": 14900 }), mrr: 14900 };
+    const f = forecast(input({ traction: t }));
+    expect(f.ourLevel).toBe(14900);
+    expect(f.ourLevelBasis).toMatch(/MRR/);
+  });
+
   it("gives no forecast before the first sale", () => {
     const f = forecast(input({ traction: traction({ "2026-03": 0 }) }));
     expect(f.ourLevel).toBeNull();

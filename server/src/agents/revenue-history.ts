@@ -32,7 +32,7 @@ export interface RevenueMonth {
   revenue: number;
   trust: RevenueTrust;
   /** How the value was obtained. */
-  basis: "payment_provider" | "reported_figure" | "interpolated" | "average_of_total";
+  basis: "payment_provider" | "reported_figure" | "interpolated" | "average_of_total" | "reference_class";
   /** Page the value comes from (verified and reported months). */
   source: string | null;
 }
@@ -232,6 +232,64 @@ export class RevenueHistorian {
     if (dropped) notes.push(`${dropped} figure${dropped > 1 ? "s" : ""} dropped: the quote wasn't on the page, didn't contain the number, or wasn't about this company.`);
     return checked;
   }
+}
+
+// ---------- twins with no figure ----------
+
+/** A closed twin underperformed the twins with data: its estimate runs at this share of the typical curve. */
+const FALLEN_SCALE = 0.5;
+/** It fades to zero over this last share of its life. */
+const FADE_SHARE = 0.4;
+/** Lifetime assumed when its start is unknown. */
+const DEFAULT_LIFETIME_MONTHS = 24;
+
+/**
+ * Twins without any revenue figure get an estimate from the twins that have one:
+ * the typical curve (median revenue at each month of age), over the twin's own
+ * lifetime. A twin that closed runs at half the typical level and fades to zero
+ * by its closure; one still operating follows the typical curve up to today.
+ * Every such month is `estimated`, with basis `reference_class` and no source.
+ * Recomputed on every call, from the twins with real data only.
+ */
+export function fillFromReferenceClass(twins: Twin[], histories: Record<string, TwinRevenueHistory>, killers: Killer[], now: Date): Record<string, TwinRevenueHistory> {
+  const real = Object.values(histories).filter((h) => h.months.length > 0 && !h.months.some((m) => m.basis === "reference_class"));
+  const currency = majorityCurrency(real.map((h) => ({ currency: h.currency }) as ReportedFigure)) ?? "USD";
+  const curves = real.filter((h) => h.currency === currency).map((h) => h.months.map((m) => m.revenue));
+  if (curves.length === 0) return histories;
+  const longest = Math.max(...curves.map((c) => c.length));
+  const typical = Array.from({ length: longest }, (_, age) => median(curves.filter((c) => age < c.length).map((c) => c[age]!)));
+
+  const out = { ...histories };
+  for (const twin of twins) {
+    const had = histories[twin.name];
+    if (had && had.months.length > 0 && !had.months.some((m) => m.basis === "reference_class")) continue;
+    const fallen = twin.status === "dead" || twin.status === "pivoted";
+    const closed = fallen || twin.status === "acquired" ? deathMonth(twin, killers) : null;
+    const end = closed ?? monthOf(now);
+    let start = twin.startYear ? `${twin.startYear}-01` : addMonths(end, -DEFAULT_LIFETIME_MONTHS);
+    if (start >= end) start = addMonths(end, -12);
+    const span = monthRange(start, end);
+    const life = span.length - 1;
+    const months: RevenueMonth[] = span.map((month, age) => {
+      const base = typical[Math.min(age, longest - 1)]!;
+      const fade = !fallen || age <= life * (1 - FADE_SHARE) ? 1 : Math.max(0, (life - age) / (life * FADE_SHARE));
+      return { month, revenue: Math.round(base * (fallen ? FALLEN_SCALE * fade : 1)), trust: "estimated", basis: "reference_class", source: null };
+    });
+    if (fallen) months[months.length - 1]!.revenue = 0;
+    out[twin.name] = {
+      twin: twin.name,
+      status: twin.status,
+      currency,
+      start,
+      end,
+      months,
+      checkpoints: had?.checkpoints ?? [],
+      figures: had?.figures ?? [],
+      coverage: { verified: 0, reported: 0, estimated: months.length },
+      notes: [...(had?.notes.filter((n) => !n.startsWith("No revenue figure found")) ?? []), `No revenue figure found: estimated from the typical curve of the ${curves.length} twins with data, over its own lifetime.`],
+    };
+  }
+  return out;
 }
 
 // ---------- archived pages ----------
