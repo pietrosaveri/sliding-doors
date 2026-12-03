@@ -1,0 +1,269 @@
+{
+  "_note": "SAMPLE DATA for visual development only (?fixture=1). Fictional twins, example.com sources.",
+  "twins": [
+    {
+      "name": "EpiTrack",
+      "url": "https://example.com/epitrack",
+      "status": "dead",
+      "startYear": 2018,
+      "endYear": 2022,
+      "similarity": "Seizure log app sold to clinics; patients used it free.",
+      "evidence": [
+        {
+          "url": "https://example.com/sample/epitrack-home",
+          "quote": "Track every seizure and share reports with your neurologist",
+          "capturedAt": "2020-03-01"
+        }
+      ]
+    },
+    {
+      "name": "CalmPath Rx",
+      "url": "https://example.com/calmpath",
+      "status": "dead",
+      "startYear": 2019,
+      "endYear": 2023,
+      "similarity": "Prescription digital therapeutic for epilepsy; waited on reimbursement.",
+      "evidence": [
+        {
+          "url": "https://example.com/sample/calmpath-about",
+          "quote": "Our prescription app is awaiting payer coverage",
+          "capturedAt": "2021-06-01"
+        }
+      ]
+    },
+    {
+      "name": "NeuroNote",
+      "url": "https://example.com/neuronote",
+      "status": "pivoted",
+      "startYear": 2020,
+      "endYear": 2023,
+      "similarity": "Symptom diary for neurological conditions, ad-supported.",
+      "evidence": [
+        {
+          "url": "https://example.com/sample/neuronote-home",
+          "quote": "A free diary for every neurological condition",
+          "capturedAt": "2021-01-01"
+        }
+      ]
+    },
+    {
+      "name": "Diarly",
+      "url": "https://example.com/diarly",
+      "status": "alive",
+      "startYear": 2019,
+      "endYear": null,
+      "similarity": "Subscription diary for people with epilepsy and caregivers, sold direct.",
+      "evidence": [
+        {
+          "url": "https://example.com/sample/diarly-pricing",
+          "quote": "Family plan: up to four caregivers on one diary",
+          "capturedAt": "2024-05-01"
+        }
+      ]
+    },
+    {
+      "name": "Synapse DTx",
+      "url": "https://example.com/synapse",
+      "status": "acquired",
+      "startYear": 2018,
+      "endYear": 2024,
+      "similarity": "Seizure-forecasting research app; acquired by a medtech group.",
+      "evidence": [
+        {
+          "url": "https://example.com/sample/synapse-news",
+          "quote": "Synapse DTx joins a larger medtech group",
+          "capturedAt": "2024-02-01"
+        }
+      ]
+    }
+  ],
+  "killers": [
+    {
+      "twin": "EpiTrack",
+      "category": "nobody_pays",
+      "explanation": "Clinics liked it but would not pay; patients expected it free.",
+      "diedAround": "2022-04-01",
+      "evidence": [
+        {
+          "url": "https://example.com/sample/epitrack-postmortem",
+          "quote": "no one in the chain had a budget for it",
+          "capturedAt": "2022-05-01"
+        }
+      ]
+    },
+    {
+      "twin": "CalmPath Rx",
+      "category": "regulation",
+      "explanation": "No reimbursement path for prescription apps, so every sale needed a payer deal.",
+      "diedAround": "2023-03-01",
+      "evidence": [
+        {
+          "url": "https://example.com/sample/calmpath-shutdown",
+          "quote": "without a reimbursement code we could not scale",
+          "capturedAt": "2023-04-01"
+        }
+      ]
+    },
+    {
+      "twin": "NeuroNote",
+      "category": "no_distribution_channel",
+      "explanation": "Ad-supported model never found a channel to patients beyond app-store search.",
+      "diedAround": "2023-01-01",
+      "evidence": [
+        {
+          "url": "https://example.com/sample/neuronote-pivot",
+          "quote": "we could not reach patients at a sustainable cost",
+          "capturedAt": "2023-01-15"
+        }
+      ]
+    }
+  ],
+  "whyNow": [
+    {
+      "twin": "EpiTrack",
+      "category": "nobody_pays",
+      "indicator": "Patients paying for epilepsy diary subscriptions",
+      "then": {
+        "asOf": "2022-06-01",
+        "evidence": [
+          {
+            "url": "https://example.com/sample/then-1",
+            "quote": "free apps dominate the category",
+            "capturedAt": "2022-06-01"
+          }
+        ]
+      },
+      "now": {
+        "evidence": [
+          {
+            "url": "https://example.com/sample/now-1",
+            "quote": "families now pay for caregiver features",
+            "capturedAt": "2026-10-01"
+          }
+        ]
+      },
+      "verdict": "gone",
+      "explanation": "Direct-to-family subscriptions now exist and convert."
+    },
+    {
+      "twin": "CalmPath Rx",
+      "category": "regulation",
+      "indicator": "Reimbursement for digital health apps in the EU",
+      "then": {
+        "asOf": "2023-06-01",
+        "evidence": [
+          {
+            "url": "https://example.com/sample/then-2",
+            "quote": "no fast-track for app reimbursement",
+            "capturedAt": "2023-06-01"
+          }
+        ]
+      },
+      "now": {
+        "evidence": [
+          {
+            "url": "https://example.com/sample/now-2",
+            "quote": "fast-track listing available in two countries",
+            "capturedAt": "2026-09-01"
+          }
+        ]
+      },
+      "verdict": "weaker",
+      "explanation": "Some countries now reimburse apps, but not yet in the Nordics."
+    },
+    {
+      "twin": "NeuroNote",
+      "category": "no_distribution_channel",
+      "indicator": "Patient organisations recommending apps",
+      "then": {
+        "asOf": "2023-06-01",
+        "evidence": [
+          {
+            "url": "https://example.com/sample/then-3",
+            "quote": "patient groups do not endorse apps",
+            "capturedAt": "2023-06-01"
+          }
+        ]
+      },
+      "now": {
+        "evidence": [
+          {
+            "url": "https://example.com/sample/now-3",
+            "quote": "patient groups still avoid endorsing apps",
+            "capturedAt": "2026-08-01"
+          }
+        ]
+      },
+      "verdict": "still_alive",
+      "explanation": "Distribution through patient groups is still closed."
+    }
+  ],
+  "history": {
+    "EpiTrack": [
+      {
+        "url": "https://example.com/epitrack",
+        "asOf": "2019-03-01",
+        "tagline": "Seizure tracking for clinics",
+        "priceTiers": [
+          {
+            "name": "Clinic",
+            "price": "\u20ac99/mo"
+          }
+        ],
+        "teamSize": 6,
+        "openJobs": 2
+      },
+      {
+        "url": "https://example.com/epitrack",
+        "asOf": "2021-03-01",
+        "tagline": "Free for patients, forever",
+        "priceTiers": [
+          {
+            "name": "Patient",
+            "price": "Free"
+          }
+        ],
+        "teamSize": 11,
+        "openJobs": 0
+      }
+    ],
+    "Diarly": [
+      {
+        "url": "https://example.com/diarly",
+        "asOf": "2020-01-01",
+        "tagline": "The diary you actually keep",
+        "priceTiers": [
+          {
+            "name": "Plus",
+            "price": "\u20ac4/mo"
+          }
+        ],
+        "teamSize": 3,
+        "openJobs": 1
+      },
+      {
+        "url": "https://example.com/diarly",
+        "asOf": "2024-05-01",
+        "tagline": "For people with epilepsy and their families",
+        "priceTiers": [
+          {
+            "name": "Family",
+            "price": "\u20ac15/mo"
+          }
+        ],
+        "teamSize": 9,
+        "openJobs": 3
+      }
+    ],
+    "CalmPath Rx": [
+      {
+        "url": "https://example.com/calmpath",
+        "asOf": "2021-06-01",
+        "tagline": "Prescribed by your neurologist",
+        "priceTiers": [],
+        "teamSize": 24,
+        "openJobs": 5
+      }
+    ]
+  }
+}

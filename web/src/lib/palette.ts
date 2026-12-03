@@ -1,0 +1,27 @@
+export const palette = {
+  sky: "#2f6b5a",
+  grass: "#8cc56a",
+  grassDark: "#76b25a",
+  cliff: "#d7c4a3",
+  cliffDark: "#b59d7c",
+  rock: "#8d7b66",
+  path: "#e6dcc3",
+  ballast: "#bfb29b",
+  rail: "#8b9099",
+  sleeper: "#7a5a43",
+  trunk: "#7a5236",
+  pines: ["#4f9a5a", "#3f8a52", "#5fae62", "#6fbd6a"],
+  autumn: ["#e0913f", "#cf6f32", "#d9a344"],
+  trainBody: "#4aa39a",
+  trainStripe: "#ee6a3c",
+  trainRoof: "#f2ecdc",
+  trainDark: "#2b3440",
+  window: "#2d3e4f",
+  frost: "#e9f2fb",
+  ghost: "#dde8f7",
+  coin: "#f6c443",
+  signal: { gone: "#4cd07d", weaker: "#f5c242", still_alive: "#ef5a4c", unclear: "#9aa5b1" },
+  investors: ["#f2b544", "#6aa8e0", "#e07a9b", "#9b8cf0", "#5fc4b8"],
+};
+
+export const investorColor = (index: number) => palette.investors[index % palette.investors.length]!;
