@@ -1,6 +1,6 @@
 import { Auth } from "./Auth";
 import { Doors } from "./Doors";
-import { InvestorApp } from "./InvestorApp";
+import { InvestorComingSoon } from "./InvestorComingSoon";
 import { Landing } from "./Landing";
 import { useRoute, useSession } from "./session";
 import { StartupApp } from "./StartupApp";
@@ -12,14 +12,15 @@ export function Root() {
   const session = useSession((s) => s.session);
   let page;
   const inApp = path === "/app" || path.startsWith("/app/");
-  // #/app/<tab> (founder and investor), #/app/startup/<id> (an investor opening a matched startup's story).
-  const [, , tab = "", sub = ""] = path.split("/");
+  // #/app/<tab> (founder). Investors get the coming soon page.
+  const [, , tab = ""] = path.split("/");
   if (inApp && session) {
     page =
       session.role === "startup" ? (
         <StartupApp key={session.id} session={session} withAgents={params.has("agents")} tab={tab} />
       ) : (
-        <InvestorApp key={session.id} session={session} withAgents={params.has("agents")} tab={tab} sub={sub} />
+        // The investor side isn't open yet (InvestorApp stays in the code for later).
+        <InvestorComingSoon key={session.id} session={session} />
       );
   } else if (path === "/login" || (inApp && !session)) {
     page = <Auth role={params.get("role") === "investor" ? "investor" : "startup"} mode={params.get("mode") === "login" ? "login" : "signup"} />;
